@@ -41,8 +41,11 @@ def bs_query(rs) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=rs.fields)
 
 
-def bs_query_retry(query, *args, tries: int = 3, **kwargs) -> pd.DataFrame:
-    """网络出错或超时时重新登录并重试，连续失败才抛出异常。"""
+def bs_query_retry(query, *args, tries: int = 6, **kwargs) -> pd.DataFrame:
+    """网络出错、超时或会话失效时重新登录并重试，等待时间逐次加倍，连续失败才抛出异常。
+
+    BaoStock服务器会限速，多个进程同时取数并不更快，还更容易出现"网络接收错误"和"用户未登录"。
+    """
     for attempt in range(1, tries + 1):
         try:
             rs = query(*args, **kwargs)
@@ -51,8 +54,15 @@ def bs_query_retry(query, *args, tries: int = 3, **kwargs) -> pd.DataFrame:
             reason = rs.error_msg
         except OSError as e:
             reason = f"{type(e).__name__} {e}"
-        print(f"第{attempt}次查询失败：{reason}，5秒后重新登录重试", flush=True)
-        bs.logout()
-        time.sleep(5)
-        bs.login()
+        wait = 5 * 2 ** (attempt - 1)
+        print(f"第{attempt}次查询失败：{reason}，{wait}秒后重新登录重试", flush=True)
+        try:
+            bs.logout()
+        except OSError:
+            pass
+        time.sleep(wait)
+        try:
+            bs.login()
+        except OSError as e:
+            print(f"重新登录失败：{type(e).__name__} {e}", flush=True)
     raise RuntimeError(f"连续{tries}次查询失败：{args}")
