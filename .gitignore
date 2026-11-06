@@ -1,0 +1,18 @@
+# 系统和办公软件产生的文件
+.DS_Store
+.~*
+~$*
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# 原始数据不进git，来源记在data/数据来源记录.md；处理后的数据由脚本重新生成
+data/raw/
+data/processed/
+
+# 课程参考资料：体积大，文件只读
+论文写作课*
+金融硕士论文评审避坑指南*
