@@ -57,3 +57,12 @@ def test_neutralized_factor_is_orthogonal_to_size_and_industry():
     for _, m in df.groupby("month_end"):
         assert abs(np.corrcoef(m["g_neutral"], m["ln_mcap"])[0, 1]) < 1e-8
         assert m.groupby("industry")["g_neutral"].mean().abs().max() < 1e-8
+
+
+def test_quintile_raw_returns_without_demeaning():
+    # 50只股票，得分越高收益越高；每组10只，第k组的收益为(10k − 5.5)/1000
+    df = pd.DataFrame({"month_end": pd.Timestamp("2022-01-28"), "s": range(50),
+                       "ret_next": [i / 1000 for i in range(50)]})
+    q = quintile_returns(df, "s", excess=False).iloc[0]
+    assert q[1] == pytest.approx(0.0045) and q[5] == pytest.approx(0.0445)
+    assert q["高减低"] == pytest.approx(0.04)

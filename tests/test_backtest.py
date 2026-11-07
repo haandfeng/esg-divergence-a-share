@@ -125,3 +125,52 @@ def test_missing_benchmark_month_or_undefined_ic_raises():
     train = pd.DataFrame({"month_end": m, "code": ["s1", "s2"], "ret_next": [0.01, 0.02], "a": [None, None]})
     with pytest.raises(ValueError, match="a"):
         fit_equal_weight(train, ["a"])
+
+
+def five_stock_case():
+    # 第1个月A至E各0.2，收益都是0，权重不漂移；第2个月A减到0.1，B至E清仓，F买入0.9
+    m1, m2 = pd.Timestamp("2023-06-30"), pd.Timestamp("2023-07-31")
+    weights = pd.DataFrame({"month_end": [m1] * 5 + [m2] * 2, "code": list("ABCDE") + ["A", "F"],
+                            "weight": [0.2] * 5 + [0.1, 0.9]})
+    returns = pd.DataFrame({"month_end": [m1] * 5 + [m2] * 2, "code": list("ABCDE") + ["A", "F"],
+                            "ret_next": 0.0})
+    return m1, m2, weights, returns
+
+
+def test_rebalance_trades_records_drifted_weights_before_each_rebalance():
+    from backtest import rebalance_trades
+
+    t = rebalance_trades(*two_month_case("2023-08-31")).set_index(["month_end", "code"])
+    # 首月没有旧持仓；第2个月调仓前A、B漂移为0.55、0.45，B清仓
+    assert t.loc[("2023-06-30", "A"), "before"] == 0 and t.loc[("2023-06-30", "A"), "target"] == 0.5
+    assert t.loc[("2023-08-31", "A"), "before"] == pytest.approx(0.55)
+    assert t.loc[("2023-08-31", "B"), "before"] == pytest.approx(0.45)
+    assert t.loc[("2023-08-31", "B"), "target"] == 0 and t.loc[("2023-08-31", "A"), "target"] == 1
+
+
+def test_unsellable_counts_sells_blocked_by_suspension_or_limit_down():
+    from backtest import rebalance_trades, unsellable
+
+    m1, m2, weights, returns = five_stock_case()
+    # 第2个月：A跌停（减仓0.1卖不出），B停牌，C跌停，D正常，E当天没有行情（视为停牌）
+    status = pd.DataFrame({"month_end": m2, "code": list("ABCD"),
+                           "traded": [True, False, True, True], "limit_down": [True, False, True, False]})
+    out = unsellable(rebalance_trades(weights, returns), status).set_index("month_end")
+    assert out.loc[m1].tolist() == [0, 0, 0, 0, 0]
+    second = out.loc[m2]
+    assert second[["n_sell", "n_suspended", "n_limit_down"]].tolist() == [5, 2, 2]
+    assert second["stuck_weight"] == pytest.approx(0.7)       # 0.1 + 0.2 × 3
+    assert second["sell_weight"] == pytest.approx(0.9)        # 0.1 + 0.2 × 4
+
+
+def test_paired_difference_needs_the_same_months():
+    from backtest import paired_difference
+
+    m = months(4, "2022-01-31")
+    a = pd.Series([0.03, 0.04, 0.00, 0.06], index=m)
+    b = pd.Series([0.02, 0.01, 0.01, 0.01], index=m)
+    out = paired_difference(a, b)
+    assert out["月数"] == 4 and out["月均收益差"] == pytest.approx(0.02)   # 差为0.01、0.03、−0.01、0.05
+    assert out["NW_t值"] > 0
+    with pytest.raises(ValueError, match="月份"):
+        paired_difference(a, b.iloc[1:])

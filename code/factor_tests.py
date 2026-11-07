@@ -58,10 +58,12 @@ def neutralize(df: pd.DataFrame, factor: str, numeric=("ln_mcap",), industry: st
     return out
 
 
-def quintile_returns(df: pd.DataFrame, factor: str, label: str = "ret_next", n: int = 5) -> pd.DataFrame:
-    """每个月按因子从低到高分成n组等权组合，返回各组下月超额收益的月度序列和高减低。
+def quintile_returns(df: pd.DataFrame, factor: str, label: str = "ret_next", n: int = 5,
+                     excess: bool = True) -> pd.DataFrame:
+    """每个月按因子从低到高分成n组等权组合，返回各组下月收益的月度序列和高减低。
 
-    超额收益是个股下月收益减去当月样本的平均收益，用来去掉市场整体涨跌的影响。
+    excess为真时用超额收益，即个股下月收益减去当月样本的平均收益，用来去掉市场整体涨跌的影响；
+    为假时用原始收益。两种口径的高减低相同。
     """
     rows = {}
     for month_end, g in df.groupby("month_end"):
@@ -69,8 +71,8 @@ def quintile_returns(df: pd.DataFrame, factor: str, label: str = "ret_next", n: 
         if len(g) < n * 10:
             continue
         groups = pd.qcut(g[factor].rank(method="first"), n, labels=range(1, n + 1))
-        excess = g[label] - g[label].mean()
-        rows[month_end] = excess.groupby(groups, observed=True).mean()
+        r = g[label] - g[label].mean() if excess else g[label]
+        rows[month_end] = r.groupby(groups, observed=True).mean()
     out = pd.DataFrame(rows).T
     out["高减低"] = out[n] - out[1]
     return out

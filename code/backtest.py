@@ -7,7 +7,7 @@
 import numpy as np
 import pandas as pd
 
-from factor_tests import monthly_ic
+from factor_tests import NW_LAGS, monthly_ic, nw_mean_t
 
 RF_ANNUAL = 0.015   # 一年期定期存款基准利率，2015年10月起未调整
 
@@ -78,36 +78,82 @@ STAMP_BEFORE, STAMP_AFTER = 0.001, 0.0005  # 卖出印花税
 STAMP_CUT = pd.Timestamp("2023-08-28")     # 印花税减半的日期
 
 
+def rebalance_trades(weights: pd.DataFrame, returns: pd.DataFrame) -> pd.DataFrame:
+    """每个调仓日每只股票调仓前后的权重，按收盘价调仓。
+
+    weights：month_end、code、weight，每月目标权重合计为1。returns：month_end、code、ret_next。
+    before是上月目标权重经过一个月涨跌漂移后的权重，target是本月目标权重，两者都为0的股票不出现。
+    ret_next是这只股票当月到下月的收益，原样保留缺失；计算漂移时缺失按0计。
+    """
+    ret = returns.set_index(["month_end", "code"])["ret_next"]
+    held = pd.Series(dtype=float)
+    parts = []
+    for m, g in weights.groupby("month_end", sort=True):
+        target = g.set_index("code")["weight"]
+        codes = target.index.union(held.index)
+        r = pd.Series(ret.reindex(pd.MultiIndex.from_product([[m], codes])).to_numpy(), index=codes)
+        parts.append(pd.DataFrame({"month_end": m, "code": codes,
+                                   "before": held.reindex(codes, fill_value=0.0).to_numpy(),
+                                   "target": target.reindex(codes, fill_value=0.0).to_numpy(),
+                                   "ret_next": r.to_numpy()}))
+        r = r.reindex(target.index).fillna(0.0)
+        gross = float((target * r).sum())
+        held = target * (1 + r) / (1 + gross)
+    return pd.concat(parts, ignore_index=True)
+
+
 def run_portfolio(weights: pd.DataFrame, returns: pd.DataFrame, commission: float = COMMISSION,
                   stamp_before: float = STAMP_BEFORE, stamp_after: float = STAMP_AFTER,
                   stamp_cut=STAMP_CUT) -> pd.DataFrame:
     """按月调仓的纯多头组合：每个调仓日按收盘价调到目标权重，持有到下一个调仓日。
 
-    weights：month_end、code、weight，每月目标权重合计为1。returns：month_end、code、ret_next。
-    调仓前的权重是上月目标权重经过一个月涨跌漂移后的结果。买入付commission，卖出另付印花税，
-    调仓日早于stamp_cut时税率为stamp_before，否则为stamp_after。卖出一律按收盘价成交。
+    输入同rebalance_trades。调仓前的权重是上月目标权重经过一个月涨跌漂移后的结果。买入付commission，
+    卖出另付印花税，调仓日早于stamp_cut时税率为stamp_before，否则为stamp_after。卖出一律按收盘价成交。
     换手率为单边口径，即买入金额占组合的比例，首月建仓为100%；期末不清仓。
     扣费后收益 = (1 − 当月成本) × (1 + 毛收益) − 1。持仓缺下月收益的按0计，个数记在missing_ret。
     """
-    ret = returns.set_index(["month_end", "code"])["ret_next"]
     stamp_cut = pd.Timestamp(stamp_cut)
-    held = pd.Series(dtype=float)
     rows = []
-    for m, g in weights.groupby("month_end", sort=True):
-        target = g.set_index("code")["weight"]
-        codes = target.index.union(held.index)
-        diff = target.reindex(codes, fill_value=0.0) - held.reindex(codes, fill_value=0.0)
+    for m, g in rebalance_trades(weights, returns).groupby("month_end", sort=True):
+        diff = g["target"] - g["before"]
         buy, sell = diff.clip(lower=0).sum(), (-diff).clip(lower=0).sum()
         stamp = stamp_before if m < stamp_cut else stamp_after
         cost = buy * commission + sell * (commission + stamp)
-        r = pd.Series(ret.reindex(pd.MultiIndex.from_product([[m], target.index])).to_numpy(), index=target.index)
-        missing = int(r.isna().sum())
-        r = r.fillna(0.0)
-        gross = float((target * r).sum())
-        held = target * (1 + r) / (1 + gross)
+        hold = g[g["target"] > 0]
+        gross = float((hold["target"] * hold["ret_next"].fillna(0.0)).sum())
         rows.append({"month_end": m, "gross": gross, "cost": cost, "net": (1 - cost) * (1 + gross) - 1,
-                     "turnover": buy, "n_holdings": len(target), "missing_ret": missing})
+                     "turnover": buy, "n_holdings": len(hold), "missing_ret": int(hold["ret_next"].isna().sum())})
     return pd.DataFrame(rows)
+
+
+def unsellable(trades: pd.DataFrame, status: pd.DataFrame) -> pd.DataFrame:
+    """调仓日应卖出、但当天停牌或收盘跌停而实际卖不出的持仓。
+
+    trades：rebalance_trades的输出，调仓前权重高于目标权重的就是应卖出，包括清仓和减仓。
+    status：month_end、code、traded、limit_down，是调仓日的交易状态；没有这一行的视为当天没有行情，
+    与停牌同样处理。回测本身仍按收盘价卖出，这里只统计这样做忽略了多少卖不出的仓位。
+    返回每个调仓日一行：应卖出只数n_sell，其中停牌n_suspended、跌停n_limit_down，
+    卖不出的应卖权重stuck_weight，以及全部应卖权重sell_weight。
+    """
+    sells = trades[trades["before"] > trades["target"] + 1e-12].merge(
+        status[["month_end", "code", "traded", "limit_down"]], on=["month_end", "code"], how="left")
+    suspended = ~sells["traded"].astype("boolean").fillna(False).astype(bool)
+    limit_down = sells["limit_down"].astype("boolean").fillna(False).astype(bool) & ~suspended
+    amount = sells["before"] - sells["target"]
+    out = pd.DataFrame({"month_end": sells["month_end"], "n_sell": 1, "n_suspended": suspended.astype(int),
+                        "n_limit_down": limit_down.astype(int), "stuck_weight": amount.where(suspended | limit_down, 0.0),
+                        "sell_weight": amount})
+    out = out.groupby("month_end").sum()
+    months_all = pd.Index(sorted(trades["month_end"].unique()), name="month_end")
+    return out.reindex(months_all, fill_value=0).reset_index()
+
+
+def paired_difference(a: pd.Series, b: pd.Series, lags: int = NW_LAGS) -> dict:
+    """两个组合月度收益之差a − b的均值和Newey-West t值，a、b以month_end为索引，必须覆盖相同月份。"""
+    if not a.index.sort_values().equals(b.index.sort_values()):
+        raise ValueError("两个组合的月份不一致，不能逐月相减")
+    mean, t = nw_mean_t(a - b, lags=lags)
+    return {"月数": len(a), "月均收益差": mean, "NW_t值": t}
 
 
 def performance(port: pd.DataFrame, bench: pd.Series, rf_annual: float = RF_ANNUAL) -> dict:
