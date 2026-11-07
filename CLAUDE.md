@@ -121,3 +121,17 @@ uv run pytest -q
 - 不用"调包""护城河""反杀""做烂了"一类口语。
 - 标题直接表达内容，不用"正文"这类泛化标题，也不为形式把标题拆得过细。
 - 答辩PPT偏好信息充实的页面，约承载70%的讲述内容，可用表格和流程图。逐字稿约15分钟，能直接朗读。
+
+## Agent skills
+
+### Issue tracker
+
+任务以markdown文件存在`.scratch/`下，每个任务一个文件。见`docs/agents/issue-tracker.md`。
+
+### Triage labels
+
+沿用默认的五个状态标签，写在任务文件的`Status:`行里。见`docs/agents/triage-labels.md`。
+
+### Domain docs
+
+单一领域：根目录`GLOSSARY.md`加`docs/adr/`。见`docs/agents/domain.md`。

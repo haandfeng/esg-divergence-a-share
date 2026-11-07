@@ -6,7 +6,7 @@
 
 ## 怎么拆成任务并行推进
 
-1. 运行`/mattpocock-skills:setup-matt-pocock-skills`，问题追踪器选Local markdown，因为仓库没有远程。
+1. 运行`/mattpocock-skills:setup-matt-pocock-skills`，问题追踪器选Local markdown，因为仓库没有远程。2026-11-07已完成，配置在`docs/agents/`。
 2. 运行`/mattpocock-skills:to-tickets`，把这份清单拆成`.scratch/`下的任务文件，每个任务一个文件，写明阻塞关系。研究方案已经写在交接文档和ADR里，可以跳过`/to-spec`。
 3. 依赖都已完成的任务各开一个会话，用`/mattpocock-skills:implement`完成，做完一个就清空上下文。
 
