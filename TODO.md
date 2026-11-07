@@ -7,7 +7,7 @@
 ## 怎么拆成任务并行推进
 
 1. 运行`/mattpocock-skills:setup-matt-pocock-skills`，问题追踪器选Local markdown，因为仓库没有远程。2026-11-07已完成，配置在`docs/agents/`。
-2. 运行`/mattpocock-skills:to-tickets`，把这份清单拆成`.scratch/`下的任务文件，每个任务一个文件，写明阻塞关系。研究方案已经写在交接文档和ADR里，可以跳过`/to-spec`。
+2. 运行`/mattpocock-skills:to-tickets`，把这份清单拆成`.scratch/`下的任务文件，每个任务一个文件，写明阻塞关系。研究方案已经写在交接文档和ADR里，可以跳过`/to-spec`。2026-11-07已完成，共17个任务，在`.scratch/midterm/issues/`。实证主线改为端到端切分：07先用等权打分跑通整条回测流程，08加Ridge和XGBoost，09加增量检验，两项在07之后并行；A4和A6合成任务05。每个任务文件开头注明对应的TODO编号。
 3. 依赖都已完成的任务各开一个会话，用`/mattpocock-skills:implement`完成，做完一个就清空上下文。
 
 并行时注意三点：
