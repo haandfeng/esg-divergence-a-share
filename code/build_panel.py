@@ -10,12 +10,17 @@
    下月收益是否存在另记在has_label里，不能拿未来信息筛选样本。
    can_buy另外剔除月末涨停、按收盘价买不进的股票，供回测建仓时使用。
 7. 基准用中证800全收益指数，和个股收益一样包含分红；价格指数的收益也一并保留。
+8. 写出结果后运行数据完整性检查（check_data.run_checks），不通过就报错。季度财报没下完时，
+   加--skip-financials跳过财报覆盖率一项。
 
 输出：data/processed/monthly_panel.parquet、data/processed/benchmark_monthly.parquet
-运行：uv run python code/build_panel.py（先运行build_daily.py）
+运行：uv run python code/build_panel.py [--skip-financials]（先运行build_daily.py）
 """
+import argparse
+
 import pandas as pd
 
+from check_data import run_checks
 from common import PROCESSED, RAW, to_ns
 from factors import load_reports, month_end_calendar, parse_industry, report_asof, stock_monthly
 from universe import fix_stale_constituents, review_effective_dates
@@ -73,6 +78,10 @@ def benchmark_monthly(calendar: pd.DatetimeIndex) -> pd.DataFrame:
 
 
 def main():
+    parser = argparse.ArgumentParser(description="生成月度面板")
+    parser.add_argument("--skip-financials", action="store_true", help="季度财报没下完时跳过财报覆盖率检查")
+    args = parser.parse_args()
+
     daily = pd.read_parquet(PROCESSED / "daily.parquet")
     index = pd.read_parquet(RAW / "baostock" / "index_000906.parquet")
     calendar = month_end_calendar(index["date"])
@@ -112,6 +121,7 @@ def main():
 
     summarize(panel, bench)
     print(f"已写入{out}")
+    run_checks(panel, bench, skip_financials=args.skip_financials)
 
 
 def summarize(panel: pd.DataFrame, bench: pd.DataFrame):
