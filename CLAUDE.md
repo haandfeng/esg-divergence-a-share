@@ -71,8 +71,9 @@ uv run python code/fetch_constituents.py
 1. 取数：`fetch_constituents.py`、`fetch_index.py`、`fetch_prices.py`、`fetch_industry.py`、`fetch_financials_bs.py`（约10小时，可中断续取）。
 2. 加工：`build_daily.py`、`build_panel.py`、`build_esg.py`。
 3. 检验：`run_factor_tests.py`，结果写到`results/factor_tests/`，`summary.md`是可直接阅读的汇总。
+4. 回测：`run_backtest.py`，结果写到`results/backtest/`，同样有`summary.md`。
 
-计算逻辑在`factors.py`（因子、收益、财报指标）、`universe.py`（成分股名单修正）、`esg.py`（等级序数和评级分歧）、`factor_tests.py`（IC、分组收益、Fama-MacBeth回归）里，单元测试在`tests/`：
+计算逻辑在`factors.py`（因子、收益、财报指标）、`universe.py`（成分股名单修正）、`esg.py`（等级序数和评级分歧）、`factor_tests.py`（IC、分组收益、Fama-MacBeth回归）、`dataset.py`（共同有效样本）、`backtest.py`（扩展窗口训练、选股、组合收益和绩效）里，单元测试在`tests/`：
 
 ```bash
 uv run pytest -q

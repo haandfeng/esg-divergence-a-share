@@ -17,12 +17,11 @@
 import pandas as pd
 
 from build_panel import FACTORS
-from common import PROCESSED, ROOT
+from common import ROOT
+from dataset import MAX_MISSING, available_factors, load_months
 from factor_tests import fama_macbeth, ic_summary, monthly_ic, neutralize, nw_mean_t, quintile_returns
 
 OUT_DIR = ROOT / "results" / "factor_tests"
-START = pd.Timestamp("2020-01-01")
-MAX_MISSING = 0.30
 NAMES = {
     "ep": "盈利收益率EP", "bp": "账面市值比BP", "roe": "ROE", "rev_growth": "营收增长",
     "np_growth": "净利润增长", "debt_ratio": "资产负债率", "ln_mcap": "对数流通市值",
@@ -34,10 +33,8 @@ NAMES = {
 
 
 def load() -> pd.DataFrame:
-    panel = pd.read_parquet(PROCESSED / "monthly_panel.parquet")
-    esg = pd.read_parquet(PROCESSED / "esg_monthly.parquet")
-    df = panel.merge(esg, on=["month_end", "code"], how="inner")
-    return df[df["has_label"] & (df["month_end"] >= START)]
+    df = load_months()
+    return df[df["has_label"]]
 
 
 def to_markdown(df: pd.DataFrame, digits: int = 3) -> str:
@@ -54,7 +51,7 @@ def to_markdown(df: pd.DataFrame, digits: int = 3) -> str:
 def main():
     df = load()
     main_sample = df[df["ok"]].copy()
-    available = [f for f in FACTORS if main_sample[f].isna().mean() <= MAX_MISSING]
+    available = available_factors(main_sample)
     skipped = [f for f in FACTORS if f not in available]
     if skipped:
         print(f"缺失率超过{MAX_MISSING:.0%}，暂不纳入：{[NAMES[f] for f in skipped]}")

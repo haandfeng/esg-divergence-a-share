@@ -1,0 +1,143 @@
+"""样本外回测用到的计算：截面排名、等权打分、扩展窗口训练、选股、组合收益和绩效指标。
+
+规则见docs/adr/0003-rolling-training-and-portfolio-rules.md。供run_backtest.py调用，也便于单元测试。
+时点约定与factors.py相同：调仓日t为月末最后一个交易日，按t的收盘价调仓，ret_next是t到下一个
+调仓日的收益。
+"""
+import numpy as np
+import pandas as pd
+
+from factor_tests import monthly_ic
+
+RF_ANNUAL = 0.015   # 一年期定期存款基准利率，2015年10月起未调整
+
+
+def rank_pct(df: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
+    """每个调仓日把各列在截面内换成0到1的排名百分位，并列取平均名次。只用同一月份的数据。"""
+    return df.groupby("month_end")[cols].rank(pct=True)
+
+
+def fit_equal_weight(train: pd.DataFrame, features: list[str], label: str = "ret_next") -> pd.Series:
+    """等权打分的"训练"：按训练期内每个因子的平均月度秩IC定方向，IC为负取-1，否则取1。"""
+    mean_ic = {f: monthly_ic(train, f, label=label, min_obs=1).mean() for f in features}
+    undefined = [f for f, ic in mean_ic.items() if pd.isna(ic)]
+    if undefined:
+        raise ValueError(f"训练期内这些因子算不出IC，无法判断方向：{undefined}")
+    return pd.Series({f: -1 if ic < 0 else 1 for f, ic in mean_ic.items()})
+
+
+def predict_equal_weight(directions: pd.Series, df: pd.DataFrame) -> pd.Series:
+    """预测得分：各因子排名百分位按方向调整后的平均值，方向为负的因子取1减排名。
+
+    df里的因子必须已经换成截面排名百分位。
+    """
+    adjusted = [df[f] if d > 0 else 1 - df[f] for f, d in directions.items()]
+    return pd.concat(adjusted, axis=1).mean(axis=1)
+
+
+def walk_forward(df: pd.DataFrame, features: list[str], fit, predict, first_test, last_test,
+                 label: str = "ret_next") -> tuple[pd.DataFrame, pd.DataFrame]:
+    """扩展窗口：每年1月末的调仓日重新训练，训练集为此前全部有标签的调仓月，预测当年各月。
+
+    上一年12月的标签是1月的收益，1月末已经实现，所以可以放进1月末的训练。
+    first_test、last_test是样本外期的首末月份，例如"2022-01"，按月份比较，不受月末交易日早于自然月末的影响。
+    fit(train, features)返回模型，predict(model, test)返回与test同索引的预测得分。
+    返回两张表：样本外每个股票月份的预测得分（month_end、code、score），以及每次训练用了哪些月份。
+    """
+    first_test, last_test = pd.Period(first_test, "M"), pd.Period(last_test, "M")
+    month = df["month_end"].dt.to_period("M")
+    scores, windows = [], []
+    for year in range(first_test.year, last_test.year + 1):
+        train = df[(df["month_end"] < pd.Timestamp(year, 1, 1)) & df[label].notna()]
+        test = df[(df["month_end"].dt.year == year) & (month >= first_test) & (month <= last_test)]
+        if test.empty:
+            continue
+        model = fit(train, features)
+        scores.append(test[["month_end", "code"]].assign(score=predict(model, test)))
+        windows.append({"year": year, "train_first": train["month_end"].min(), "train_last": train["month_end"].max(),
+                        "train_months": train["month_end"].nunique(), "train_rows": len(train), "model": model})
+    return pd.concat(scores, ignore_index=True), pd.DataFrame(windows)
+
+
+def select_portfolio(scores: pd.DataFrame, frac: float = 0.2) -> pd.DataFrame:
+    """每个调仓日在可买入的股票（can_buy为真，即剔除月末涨停）中买入预测得分前frac，等权持有。
+
+    入选只数为可买入只数乘frac后四舍五入，至少1只；得分相同时按代码排序，保证结果可复现。
+    返回month_end、code、weight三列。
+    """
+    picks = []
+    for m, g in scores[scores["can_buy"]].groupby("month_end"):
+        n = max(1, round(frac * len(g)))
+        top = g.sort_values(["score", "code"], ascending=[False, True]).head(n)
+        picks.append(pd.DataFrame({"month_end": m, "code": top["code"].to_numpy(), "weight": 1 / n}))
+    return pd.concat(picks, ignore_index=True)
+
+
+COMMISSION = 0.0015                       # 佣金和冲击成本合计，单边
+STAMP_BEFORE, STAMP_AFTER = 0.001, 0.0005  # 卖出印花税
+STAMP_CUT = pd.Timestamp("2023-08-28")     # 印花税减半的日期
+
+
+def run_portfolio(weights: pd.DataFrame, returns: pd.DataFrame, commission: float = COMMISSION,
+                  stamp_before: float = STAMP_BEFORE, stamp_after: float = STAMP_AFTER,
+                  stamp_cut=STAMP_CUT) -> pd.DataFrame:
+    """按月调仓的纯多头组合：每个调仓日按收盘价调到目标权重，持有到下一个调仓日。
+
+    weights：month_end、code、weight，每月目标权重合计为1。returns：month_end、code、ret_next。
+    调仓前的权重是上月目标权重经过一个月涨跌漂移后的结果。买入付commission，卖出另付印花税，
+    调仓日早于stamp_cut时税率为stamp_before，否则为stamp_after。卖出一律按收盘价成交。
+    换手率为单边口径，即买入金额占组合的比例，首月建仓为100%；期末不清仓。
+    扣费后收益 = (1 − 当月成本) × (1 + 毛收益) − 1。持仓缺下月收益的按0计，个数记在missing_ret。
+    """
+    ret = returns.set_index(["month_end", "code"])["ret_next"]
+    stamp_cut = pd.Timestamp(stamp_cut)
+    held = pd.Series(dtype=float)
+    rows = []
+    for m, g in weights.groupby("month_end", sort=True):
+        target = g.set_index("code")["weight"]
+        codes = target.index.union(held.index)
+        diff = target.reindex(codes, fill_value=0.0) - held.reindex(codes, fill_value=0.0)
+        buy, sell = diff.clip(lower=0).sum(), (-diff).clip(lower=0).sum()
+        stamp = stamp_before if m < stamp_cut else stamp_after
+        cost = buy * commission + sell * (commission + stamp)
+        r = pd.Series(ret.reindex(pd.MultiIndex.from_product([[m], target.index])).to_numpy(), index=target.index)
+        missing = int(r.isna().sum())
+        r = r.fillna(0.0)
+        gross = float((target * r).sum())
+        held = target * (1 + r) / (1 + gross)
+        rows.append({"month_end": m, "gross": gross, "cost": cost, "net": (1 - cost) * (1 + gross) - 1,
+                     "turnover": buy, "n_holdings": len(target), "missing_ret": missing})
+    return pd.DataFrame(rows)
+
+
+def performance(port: pd.DataFrame, bench: pd.Series, rf_annual: float = RF_ANNUAL) -> dict:
+    """扣费后绩效。port：month_end、net、turnover；bench：以month_end为索引的基准下月收益。
+
+    年化收益按几何平均；年化波动率为月收益标准差乘√12；夏普比率为月收益减月度无风险利率后的
+    均值除以标准差再乘√12，月度无风险利率由rf_annual折算；最大回撤按月末净值计，起点净值为1；
+    年化超额收益为组合与基准年化收益之差；信息比率为月度超额收益的均值除以标准差再乘√12。
+    """
+    r = port.set_index("month_end")["net"]
+    b = bench.reindex(r.index)
+    if b.isna().any():
+        raise ValueError(f"基准缺少这些月份的收益：{list(b.index[b.isna()].strftime('%Y-%m-%d'))}")
+    n = len(r)
+
+    def annual(x):
+        return float((1 + x).prod() ** (12 / n) - 1)
+
+    rf = (1 + rf_annual) ** (1 / 12) - 1
+    wealth = (1 + r).cumprod()
+    peak = np.maximum.accumulate(np.concatenate([[1.0], wealth.to_numpy()]))[1:]
+    excess = r - b
+    return {
+        "月数": n,
+        "年化收益": annual(r),
+        "年化波动率": float(r.std() * np.sqrt(12)),
+        "夏普比率": float((r - rf).mean() / r.std() * np.sqrt(12)),
+        "最大回撤": float((1 - wealth.to_numpy() / peak).max()),
+        "基准年化收益": annual(b),
+        "年化超额收益": annual(r) - annual(b),
+        "信息比率": float(excess.mean() / excess.std() * np.sqrt(12)),
+        "月均单边换手率": float(port["turnover"].mean()),
+    }
