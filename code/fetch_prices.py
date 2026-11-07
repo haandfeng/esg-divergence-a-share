@@ -7,13 +7,19 @@
 - peTTM、pbMRQ、psTTM、pcfNcfTTM：滚动市盈率、市净率、滚动市销率、滚动市现率。
   它们在财报公告当天才更新，不会提前用到未公布的财报。已用平安银行2018年年报和一季报的公告日核对。
 
+每次取回的数据都要通过校验才保存：代码与所查股票一致；日期严格递增；仍在上市的股票要取到
+最后一个交易日。BaoStock翻页失败时会悄悄截断数据，迟到的数据还可能混进下一只股票，见common.py。
+股票的上市状态和退市日期来自BaoStock证券基本资料，存为data/raw/baostock/stock_basic.csv。
+
 每只股票存一个文件，已存在的会跳过，中断后重跑即可续取。
-可以分片并行，例如开两个进程，分别传 --shard 0 --shards 2 和 --shard 1 --shards 2。
+--recheck会先校验已有文件，把不合格的移到data/raw/baostock/daily_bad/<日期>/，再重新取数。
 
 输出：data/raw/baostock/daily/<代码>.parquet
-运行：uv run python code/fetch_prices.py [--shard i --shards n]
+运行：uv run python code/fetch_prices.py [--recheck]
 """
 import argparse
+import datetime
+import shutil
 
 import baostock as bs
 import pandas as pd
@@ -22,29 +28,78 @@ from common import END_DATE, RAW, START_DATE, baostock_session, bs_query_retry
 
 FIELDS = ("date,code,open,high,low,close,preclose,volume,amount,turn,"
           "tradestatus,pctChg,peTTM,pbMRQ,psTTM,pcfNcfTTM,isST")
+DAILY_DIR = RAW / "baostock" / "daily"
+
+
+def load_stock_basic() -> pd.DataFrame:
+    """读取证券基本资料（上市日、退市日、状态）；本地没有时从BaoStock取一次。"""
+    path = RAW / "baostock" / "stock_basic.csv"
+    if not path.exists():
+        basic = bs_query_retry(bs.query_stock_basic)
+        basic.to_csv(path, index=False, encoding="utf-8-sig")
+    return pd.read_csv(path, dtype=str).fillna("").set_index("code")
+
+
+def last_trading_day() -> str:
+    """取数区间内的最后一个交易日，以中证800指数的交易日为准。"""
+    dates = pd.read_parquet(RAW / "baostock" / "index_000906.parquet", columns=["date"])["date"]
+    return dates[dates <= END_DATE].max()
+
+
+def check_daily(df: pd.DataFrame, code: str, out_date: str, last_day: str):
+    """校验一只股票的日线，有问题时返回问题描述，没有问题时返回None。"""
+    if df.empty:
+        return "没有数据"
+    if (df["code"] != code).any():
+        return f"混入了其他股票的数据：{sorted(set(df['code']) - {code})}"
+    if not df["date"].is_monotonic_increasing or df["date"].duplicated().any():
+        return "日期重复或乱序"
+    if not out_date and df["date"].iloc[-1] != last_day:
+        return f"仍在上市，但数据止于{df['date'].iloc[-1]}，应到{last_day}"
+    return None
+
+
+def recheck(basic: pd.DataFrame, last_day: str) -> list[str]:
+    """校验已有文件，把不合格的移到隔离目录，返回这些股票代码。"""
+    bad_dir = RAW / "baostock" / "daily_bad" / datetime.date.today().isoformat()
+    bad = []
+    for path in sorted(DAILY_DIR.glob("*.parquet")):
+        code = path.stem
+        df = pd.read_parquet(path, columns=["date", "code"])
+        problem = check_daily(df, code, basic["outDate"].get(code, ""), last_day)
+        if problem:
+            bad_dir.mkdir(parents=True, exist_ok=True)
+            shutil.move(path, bad_dir / path.name)
+            bad.append(code)
+            print(f"{code}：{problem}，已移到{bad_dir}", flush=True)
+    return bad
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--shard", type=int, default=0)
-    parser.add_argument("--shards", type=int, default=1)
+    parser.add_argument("--recheck", action="store_true", help="先校验已有文件，不合格的移走后重取")
     args = parser.parse_args()
 
     constituents = pd.read_csv(RAW / "baostock" / "constituents.csv", usecols=["code"])
-    codes = sorted(constituents["code"].unique())[args.shard::args.shards]
-    out_dir = RAW / "baostock" / "daily"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    codes = sorted(constituents["code"].unique())
+    DAILY_DIR.mkdir(parents=True, exist_ok=True)
+    last_day = last_trading_day()
 
     with baostock_session():
+        basic = load_stock_basic()
+        if args.recheck:
+            print(f"校验已有文件：{len(recheck(basic, last_day))}个不合格", flush=True)
         for i, code in enumerate(codes, 1):
-            out = out_dir / f"{code}.parquet"
+            out = DAILY_DIR / f"{code}.parquet"
             if out.exists():
                 continue
+            out_date = basic["outDate"].get(code, "")
             df = bs_query_retry(bs.query_history_k_data_plus, code, FIELDS,
                                 start_date=START_DATE, end_date=END_DATE,
-                                frequency="d", adjustflag="3")
+                                frequency="d", adjustflag="3",
+                                check=lambda d: check_daily(d, code, out_date, last_day))
             df.to_parquet(out, index=False)
-            print(f"[分片{args.shard}] {i}/{len(codes)} {code} {len(df)}行", flush=True)
+            print(f"{i}/{len(codes)} {code} {len(df)}行", flush=True)
 
 
 if __name__ == "__main__":

@@ -2,12 +2,14 @@
 
 步骤：
 1. 由中证800指数的交易日得到月末日历，从2016年起，留出动量等因子回看所需的历史。
-2. 对每只股票计算价格类和估值类因子、下月收益和月末交易状态（factors.stock_monthly）。
-3. 取公告日早于月末的最近一期财报指标（factors.report_asof）。
-4. 合并当月的证监会行业分类，标记金融业。
-5. 只保留当月的中证800历史成分，并标记研究样本：剔除金融股、ST股和月末停牌的股票。
-   样本只用调仓日当时可知的条件；下月收益是否存在另记在has_label里，不能拿未来信息筛选样本。
+2. 读取月末成分股名单，把没赶上定期调整的名单换成调整后的名单（universe.fix_stale_constituents）。
+3. 对每只股票计算价格类和估值类因子、下月收益和月末交易状态（factors.stock_monthly）。
+4. 取公告日早于月末的最近一期财报指标，数据来自BaoStock季度财务数据（factors.report_asof）。
+5. 合并当月的证监会行业分类，标记金融业。
+6. 标记研究样本：剔除金融股、ST股和月末停牌的股票。样本只用调仓日当时可知的条件；
+   下月收益是否存在另记在has_label里，不能拿未来信息筛选样本。
    can_buy另外剔除月末涨停、按收盘价买不进的股票，供回测建仓时使用。
+7. 基准用中证800全收益指数，和个股收益一样包含分红；价格指数的收益也一并保留。
 
 输出：data/processed/monthly_panel.parquet、data/processed/benchmark_monthly.parquet
 运行：uv run python code/build_panel.py（先运行build_daily.py）
@@ -16,14 +18,19 @@ import pandas as pd
 
 from common import PROCESSED, RAW
 from factors import load_reports, month_end_calendar, parse_industry, report_asof, stock_monthly
+from universe import fix_stale_constituents, review_effective_dates
 
 FACTORS = ["ep", "bp", "roe", "rev_growth", "np_growth", "debt_ratio",
            "ln_mcap", "mom_12_1", "rev_1m", "vol_20d", "turn_20d"]
 
 
-def load_constituents() -> pd.DataFrame:
+def load_constituents(trading_days) -> pd.DataFrame:
     cons = pd.read_csv(RAW / "baostock" / "constituents.csv", dtype=str)
     cons["month_end"] = pd.to_datetime(cons["month_end"]).astype("datetime64[ns]")
+    cons = fix_stale_constituents(cons, review_effective_dates(trading_days))
+    replaced = cons.loc[cons["list_month_end"] != cons["month_end"], ["index_name", "month_end", "list_month_end"]]
+    for row in replaced.drop_duplicates().itertuples(index=False):
+        print(f"{row.index_name} {row.month_end:%Y-%m-%d}的名单没赶上定期调整，改用{row.list_month_end:%Y-%m-%d}的名单")
     cons = cons.rename(columns={"code_name": "name"})[["month_end", "code", "name", "index_name"]]
     dup = cons.duplicated(["month_end", "code"]).sum()
     if dup:
@@ -51,19 +58,25 @@ def load_industry(month_ends) -> pd.DataFrame:
     return pd.concat([industry[["month_end", "code"]], parse_industry(industry["industry"])], axis=1)
 
 
-def benchmark_monthly(index: pd.DataFrame, calendar: pd.DatetimeIndex) -> pd.DataFrame:
-    """中证800指数在每个月末之后一个月的收益。"""
-    idx = index.assign(date=pd.to_datetime(index["date"]).astype("datetime64[ns]"),
-                       ret=pd.to_numeric(index["pctChg"]) / 100).set_index("date")
-    wealth = (1 + idx["ret"]).cumprod().reindex(calendar, method="ffill")
-    return pd.DataFrame({"month_end": calendar, "bench_ret_next": (wealth.shift(-1) / wealth - 1).to_numpy()})
+def benchmark_monthly(calendar: pd.DatetimeIndex) -> pd.DataFrame:
+    """中证800全收益指数和价格指数在每个月末之后一个月的收益。"""
+    total = pd.read_csv(RAW / "csindex" / "H00906.csv", usecols=["日期", "收盘"])
+    total = pd.Series(total["收盘"].to_numpy(), index=pd.to_datetime(total["日期"]).astype("datetime64[ns]"))
+    price = pd.read_parquet(RAW / "baostock" / "index_000906.parquet")
+    price = pd.Series(pd.to_numeric(price["close"]).to_numpy(),
+                      index=pd.to_datetime(price["date"]).astype("datetime64[ns]"))
+    out = pd.DataFrame({"month_end": calendar})
+    for name, series in [("bench_ret_next", total), ("bench_price_ret_next", price)]:
+        level = series.sort_index().reindex(calendar, method="ffill")
+        out[name] = (level.shift(-1) / level - 1).to_numpy()
+    return out
 
 
 def main():
     daily = pd.read_parquet(PROCESSED / "daily.parquet")
     index = pd.read_parquet(RAW / "baostock" / "index_000906.parquet")
     calendar = month_end_calendar(index["date"])
-    cons = load_constituents()
+    cons = load_constituents(index["date"])
     missing = set(cons["month_end"]) - set(calendar)
     if missing:
         raise ValueError(f"成分股月末不在指数交易日历中：{sorted(missing)[:5]}")
@@ -76,8 +89,9 @@ def main():
         parts.append(monthly.reset_index())
     panel = cons.merge(pd.concat(parts, ignore_index=True), on=["month_end", "code"], how="left")
 
-    reports = load_reports(RAW / "eastmoney")
+    reports = load_reports(RAW / "baostock" / "financials")
     reports = reports[reports["code"].isin(codes)]
+    print(f"季度财务数据覆盖{reports['code'].nunique()}/{len(codes)}只成分股")
     panel = panel.merge(report_asof(panel, reports), on=["month_end", "code"], how="left")
 
     panel = panel.merge(load_industry(sorted(cons["month_end"].unique())),
@@ -92,7 +106,7 @@ def main():
 
     out = PROCESSED / "monthly_panel.parquet"
     panel.to_parquet(out, index=False)
-    bench = benchmark_monthly(index, calendar)
+    bench = benchmark_monthly(calendar)
     bench = bench[bench["month_end"].isin(cons["month_end"])]
     bench.to_parquet(PROCESSED / "benchmark_monthly.parquet", index=False)
 
@@ -117,10 +131,10 @@ def summarize(panel: pd.DataFrame, bench: pd.DataFrame):
     print("\n样本内各因子缺失率：")
     print(s.groupby("year")[FACTORS].apply(lambda x: x.isna().mean()).round(3).to_string())
     ew = s.groupby("month_end")["ret_next"].mean()
-    merged = bench.set_index("month_end").join(ew.rename("ew"))
-    print("\n样本等权与中证800指数的下月收益（年均月收益）：")
+    merged = bench.set_index("month_end").join(ew.rename("样本等权"))
+    print("\n下月收益的年内月均值（全收益基准、价格指数、样本等权）：")
     print(merged.groupby(merged.index.year).mean().round(4).to_string())
-    print("等权与指数月收益的相关系数：", round(merged.corr().iloc[0, 1], 3))
+    print("样本等权与全收益基准月收益的相关系数：", round(merged[["bench_ret_next", "样本等权"]].corr().iloc[0, 1], 3))
 
 
 if __name__ == "__main__":

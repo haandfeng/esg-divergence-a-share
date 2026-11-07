@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from factors import (latest_available, limit_ratio, month_end_calendar, parse_industry,
-                     report_asof, round_price, stock_monthly, to_bs_code)
+                     report_asof, report_metrics, round_price, stock_monthly, to_bs_code)
 
 
 def make_daily(days, code="sh.600000", ret=0.0, **cols):
@@ -119,6 +119,13 @@ def test_limit_ratio_by_board_and_date():
     assert limit_ratio(codes, dates, st).tolist() == [0.10, 0.05, 0.10, 0.20, 0.20, 0.20]
 
 
+def test_limit_ratio_star_cdr_and_newer_chinext_prefixes():
+    codes = pd.Series(["sh.689009", "sz.302132", "sz.302132"])
+    dates = pd.Series(pd.to_datetime(["2024-09-30", "2025-05-08", "2020-08-21"]))
+    st = pd.Series([False, False, False])
+    assert limit_ratio(codes, dates, st).tolist() == [0.20, 0.20, 0.10]
+
+
 def test_round_price_rounds_half_up():
     assert round_price(pd.Series([7.865, 11.0000001, 3.3549]))\
         .tolist() == pytest.approx([7.87, 11.0, 3.35])
@@ -169,6 +176,56 @@ def test_stale_report_is_dropped():
     out = report_asof(keys, reports).set_index("month_end")
     assert out.loc["2021-03-31", "rev_growth"] == 2.0
     assert np.isnan(out.loc["2021-08-31", "rev_growth"])
+
+
+def test_same_day_publication_picks_the_newest_period():
+    reports = reports_frame([
+        ("sz.002353", "2018-03-31", "2018-10-26", 1.0, 1.0, 50.0),
+        ("sz.002353", "2018-06-30", "2018-10-26", 2.0, 2.0, 51.0),
+        ("sz.002353", "2018-09-30", "2018-10-26", 3.0, 3.0, 52.0),
+        ("sh.600000", "2018-09-30", "2018-10-26", 9.0, 9.0, 90.0),
+        ("sh.600000", "2018-06-30", "2018-10-26", 8.0, 8.0, 89.0),
+    ])
+    keys = pd.DataFrame({"month_end": pd.to_datetime(["2018-10-31", "2019-03-29"] * 2),
+                         "code": ["sz.002353"] * 2 + ["sh.600000"] * 2})
+    out = report_asof(keys, reports)
+    assert out.set_index("code").loc["sz.002353", "rev_growth"].tolist() == [3.0, 3.0]
+    assert out.set_index("code").loc["sh.600000", "rev_growth"].tolist() == [9.0, 9.0]
+
+
+def test_report_metrics_growth_uses_absolute_base_and_later_date():
+    profit = pd.DataFrame({
+        "code": ["sh.600000"] * 3,
+        "statDate": ["2019-06-30", "2020-06-30", "2020-09-30"],
+        "pubDate": ["2019-08-20", "2020-08-25", "2020-10-28"],
+        "netProfit": ["-100", "50", "80"],
+        "npMargin": ["-0.1", "0.05", "0.04"],
+    })
+    balance = pd.DataFrame({
+        "code": ["sh.600000"] * 2,
+        "statDate": ["2020-06-30", "2020-09-30"],
+        "pubDate": ["2020-08-26", "2020-10-28"],
+        "liabilityToAsset": ["0.6", "0.62"],
+    })
+    out = report_metrics(profit, balance).set_index("period_end")
+    h1 = out.loc[pd.Timestamp("2020-06-30")]
+    # 净利润由-100变为50：(50-(-100))/|-100| = 1.5；营业收入 = 净利润/销售净利率，两年都是1000
+    assert h1["np_growth"] == pytest.approx(1.5)
+    assert h1["rev_growth"] == pytest.approx(0.0)
+    assert h1["debt_ratio"] == pytest.approx(0.6)
+    assert h1["avail_date"] == pd.Timestamp("2020-08-26")
+    assert np.isnan(out.loc[pd.Timestamp("2020-09-30"), "np_growth"])
+
+
+def test_report_metrics_zero_base_gives_missing_growth():
+    profit = pd.DataFrame({
+        "code": ["sh.600000"] * 2, "statDate": ["2019-03-31", "2020-03-31"],
+        "pubDate": ["2019-04-20", "2020-04-25"], "netProfit": ["0", "10"], "npMargin": ["0", "0.1"],
+    })
+    balance = pd.DataFrame(columns=["code", "statDate", "pubDate", "liabilityToAsset"])
+    out = report_metrics(profit, balance).set_index("period_end")
+    q1 = out.loc[pd.Timestamp("2020-03-31")]
+    assert np.isnan(q1["np_growth"]) and np.isnan(q1["rev_growth"])
 
 
 def test_latest_available_is_cumulative_per_stock():

@@ -6,13 +6,9 @@
   不少公司在收盘后发布财报，而4月30日、8月31日、10月31日这些法定披露截止日本身就是月末，
   如果用t当天的估值比率或t当天公告的财报，就会用到收盘时还没公开的信息。
 """
-import re
-
 import numpy as np
 import pandas as pd
 
-# 一季报、半年报、三季报的法定披露截止日（月、日）
-REPORT_DEADLINES = {3: (4, 30), 6: (8, 31), 9: (10, 31)}
 # 创业板注册制改革后涨跌幅限制放宽到20%的首个交易日
 CHINEXT_REFORM = pd.Timestamp("2020-08-24")
 
@@ -26,13 +22,14 @@ def month_end_calendar(trading_days) -> pd.DatetimeIndex:
 def limit_ratio(codes: pd.Series, dates: pd.Series, is_st: pd.Series) -> pd.Series:
     """每行对应的涨跌幅限制比例。
 
-    主板10%，主板ST股5%；科创板20%；创业板2020-08-24起20%，之前与主板相同。
+    主板10%，主板ST股5%；科创板（688、689开头，689为存托凭证）20%；
+    创业板（300、301、302开头）2020-08-24起20%，之前与主板相同。
     新股上市初期不设涨跌幅的情形不在这里处理，中证800成分股很少在上市初期进入样本。
     """
     num = codes.str.split(".").str[1]
     ratio = pd.Series(np.where(is_st.astype(bool), 0.05, 0.10), index=codes.index)
-    ratio[num.str.startswith("688")] = 0.20
-    chinext = num.str.startswith(("300", "301")) & (pd.to_datetime(dates) >= CHINEXT_REFORM)
+    ratio[num.str.startswith(("688", "689"))] = 0.20
+    chinext = num.str.startswith(("300", "301", "302")) & (pd.to_datetime(dates) >= CHINEXT_REFORM)
     ratio[chinext] = 0.20
     return ratio
 
@@ -102,39 +99,59 @@ def to_bs_code(num: pd.Series) -> pd.Series:
     return ("sh." + num).where(num.str.startswith("6"), sz)
 
 
-def load_reports(raw_dir) -> pd.DataFrame:
-    """读取一季报、半年报、三季报的成长和杠杆指标，并确定每条记录的可得日。
+REPORT_COLUMNS = ["code", "period_end", "avail_date", "rev_growth", "np_growth", "debt_ratio"]
 
-    年报一期不用：东方财富给的是下一年年报里的重述数，公告日期比原始公布晚一年多。
-    一季报和年报的法定截止日相同（4月30日），跳过年报只会让每年1至4月的成长指标晚几个月更新。
-    可得日取同期资产负债表的"公告日期"；没有的按法定披露截止日。
+
+def report_metrics(profit: pd.DataFrame, balance: pd.DataFrame) -> pd.DataFrame:
+    """由BaoStock季度数据计算成长和杠杆指标，并确定每条记录的可得日。
+
+    profit需含code、pubDate、statDate、netProfit、npMargin列；balance需含code、pubDate、statDate、
+    liabilityToAsset列；数值可以是字符串。
+    - 营业收入 = 净利润 ÷ 销售净利率，因为BaoStock不直接给营业收入。
+    - 累计同比增长 = (本期累计值 − 上年同期累计值) ÷ |上年同期累计值|。两期都用最初公布的数字，
+      不用后来重述的上年同期数；分母取绝对值，上年同期亏损时增长率的方向仍然正确。
+    - 资产负债率是比例，不是百分数。
+    - 可得日取公告日期。利润表和资产负债表出自同一份定期报告，日期不一致时取较晚的一个。
+      年报也保留，BaoStock给的是最初公布的年报和它的公告日期。
     """
-    frames = []
-    for path in sorted(raw_dir.glob("yjbb_*.csv")):
-        period = pd.Timestamp(path.stem.split("_")[1])
-        if period.month not in REPORT_DEADLINES:
-            continue
-        yjbb = pd.read_csv(path, dtype={"股票代码": str},
-                           usecols=["股票代码", "营业总收入-同比增长", "净利润-同比增长"])
-        zcfz = pd.read_csv(raw_dir / f"zcfz_{period:%Y%m%d}.csv", dtype={"股票代码": str},
-                           usecols=["股票代码", "资产负债率", "公告日期"])
-        merged = yjbb.merge(zcfz, on="股票代码", how="outer")
-        month, day = REPORT_DEADLINES[period.month]
-        deadline = pd.Timestamp(period.year, month, day)
-        announced = pd.to_datetime(merged["公告日期"], errors="coerce")
-        # 公告日期不应早于报告期结束；个别异常值按报告期次日处理，缺失的留给下面按截止日补
-        announced = announced.where(announced.isna() | (announced > period),
-                                    period + pd.Timedelta(days=1))
-        frames.append(pd.DataFrame({
-            "code": to_bs_code(merged["股票代码"]),
-            "period_end": period,
-            "avail_date": announced.fillna(deadline),
-            "rev_growth": pd.to_numeric(merged["营业总收入-同比增长"], errors="coerce"),
-            "np_growth": pd.to_numeric(merged["净利润-同比增长"], errors="coerce"),
-            "debt_ratio": pd.to_numeric(merged["资产负债率"], errors="coerce"),
-        }))
-    reports = pd.concat(frames, ignore_index=True).dropna(subset=["code"])
-    return reports.drop_duplicates(["code", "period_end"], keep="last")
+    p = pd.DataFrame({
+        "code": profit["code"],
+        "period_end": pd.to_datetime(profit["statDate"]),
+        "avail_p": pd.to_datetime(profit["pubDate"]),
+        "net_profit": pd.to_numeric(profit["netProfit"], errors="coerce"),
+        "np_margin": pd.to_numeric(profit["npMargin"], errors="coerce"),
+    })
+    p["revenue"] = (p["net_profit"] / p["np_margin"]).where(p["np_margin"] != 0)
+    last_year = p[["code", "period_end", "net_profit", "revenue"]].assign(
+        period_end=p["period_end"] + pd.DateOffset(years=1))
+    p = p.merge(last_year, on=["code", "period_end"], how="left", suffixes=("", "_prev"))
+    for col, out in [("net_profit", "np_growth"), ("revenue", "rev_growth")]:
+        base = p[f"{col}_prev"].abs()
+        p[out] = ((p[col] - p[f"{col}_prev"]) / base).where(base > 0)
+
+    b = pd.DataFrame({
+        "code": balance["code"],
+        "period_end": pd.to_datetime(balance["statDate"]),
+        "avail_b": pd.to_datetime(balance["pubDate"]),
+        "debt_ratio": pd.to_numeric(balance["liabilityToAsset"], errors="coerce"),
+    })
+    m = p.merge(b, on=["code", "period_end"], how="outer")
+    # 公告日期不应早于报告期结束，个别异常值按报告期次日处理
+    m["avail_date"] = m[["avail_p", "avail_b"]].max(axis=1).clip(lower=m["period_end"] + pd.Timedelta(days=1))
+    m = m.dropna(subset=["avail_date"]).drop_duplicates(["code", "period_end"], keep="last")
+    return m[REPORT_COLUMNS].reset_index(drop=True)
+
+
+def load_reports(fin_dir) -> pd.DataFrame:
+    """读取fetch_financials_bs.py取回的季度数据并计算指标；还没取到的股票不出现在结果里。"""
+    tables = {}
+    for table in ("profit", "balance"):
+        files = sorted((fin_dir / table).glob("*.parquet"))
+        if not files:
+            return pd.DataFrame(columns=REPORT_COLUMNS).astype(
+                {"period_end": "datetime64[ns]", "avail_date": "datetime64[ns]"})
+        tables[table] = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
+    return report_metrics(tables["profit"], tables["balance"])
 
 
 def latest_available(reports: pd.DataFrame) -> pd.DataFrame:
@@ -157,10 +174,13 @@ def report_asof(keys: pd.DataFrame, reports: pd.DataFrame, max_age_days: int = 4
 
     keys：含month_end、code列。报告期距月末超过max_age_days天的视为过期，指标置为缺失。
     """
-    # pandas 3读日期的默认精度不一定相同，merge_asof要求两边的日期类型完全一致
+    # pandas 3读日期的默认精度不一定相同，merge_asof要求两边的日期类型完全一致。
+    # 同一天公布多期时，merge_asof取排在最后的一行，所以要稳定排序并让报告期最新的排在最后
     table = latest_available(reports).astype(
-        {"avail_date": "datetime64[ns]", "period_end": "datetime64[ns]"}).sort_values("avail_date")
-    left = keys[["month_end", "code"]].astype({"month_end": "datetime64[ns]"}).sort_values("month_end")
+        {"code": "str", "avail_date": "datetime64[ns]", "period_end": "datetime64[ns]"}).sort_values(
+        ["avail_date", "period_end"], kind="stable")
+    left = keys[["month_end", "code"]].astype(
+        {"code": "str", "month_end": "datetime64[ns]"}).sort_values("month_end")
     merged = pd.merge_asof(left, table, left_on="month_end", right_on="avail_date",
                            by="code", direction="backward", allow_exact_matches=False)
     stale = (merged["month_end"] - merged["period_end"]).dt.days > max_age_days

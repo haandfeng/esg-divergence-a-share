@@ -1,5 +1,6 @@
 """各脚本共用的路径、取数区间和BaoStock工具函数。"""
 import contextlib
+import signal
 import socket
 import time
 from pathlib import Path
@@ -9,6 +10,20 @@ import pandas as pd
 
 # BaoStock的连接本身没有超时，服务器不响应时会一直卡住；设上限后卡住的查询会报错并重试
 socket.setdefaulttimeout(60)
+# 服务器断开连接后，BaoStock读数据的循环每次读到空内容却不退出，上面的超时管不到，
+# 所以每次查询另设一个总时限，到时由闹钟信号打断。只能在主线程里使用
+QUERY_TIME_LIMIT = 120
+
+
+class QueryTimeout(BaseException):
+    """单次查询超过总时限。继承BaseException，免得被BaoStock内部的except Exception吞掉。"""
+
+
+def _on_alarm(signum, frame):
+    raise QueryTimeout(f"单次查询超过{QUERY_TIME_LIMIT}秒")
+
+
+signal.signal(signal.SIGALRM, _on_alarm)
 
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
@@ -31,29 +46,47 @@ def baostock_session():
         bs.logout()
 
 
+class BaoStockError(RuntimeError):
+    """BaoStock查询失败，或返回的数据没通过校验。"""
+
+
 def bs_query(rs) -> pd.DataFrame:
-    """把BaoStock的查询结果转成DataFrame，查询出错时抛出异常。"""
+    """把BaoStock的查询结果转成DataFrame，查询出错时抛出异常。
+
+    BaoStock每页最多返回2000行，遍历到页尾时自动请求下一页。翻页时如果网络没有响应，
+    next()直接返回False且不记录错误，数据就被悄悄截断在2000行的整数倍；迟到的那页数据
+    还可能被下一次查询读到，混进别的股票的文件。所以只检查错误代码不够，
+    调用方还要用check参数校验数据本身，见bs_query_retry。
+    """
     if rs.error_code != "0":
-        raise RuntimeError(f"BaoStock查询失败：{rs.error_code} {rs.error_msg}")
+        raise BaoStockError(f"查询失败：{rs.error_code} {rs.error_msg}")
     rows = []
     while rs.next():
         rows.append(rs.get_row_data())
+    if rs.error_code != "0":
+        raise BaoStockError(f"翻页失败：{rs.error_code} {rs.error_msg}")
     return pd.DataFrame(rows, columns=rs.fields)
 
 
-def bs_query_retry(query, *args, tries: int = 6, **kwargs) -> pd.DataFrame:
-    """网络出错、超时或会话失效时重新登录并重试，等待时间逐次加倍，连续失败才抛出异常。
+def bs_query_retry(query, *args, check=None, tries: int = 6, **kwargs) -> pd.DataFrame:
+    """查询失败、超时、会话失效或数据校验不通过时，重新登录并重试，等待时间逐次加倍。
 
+    check：可选的校验函数，接收查询结果，有问题时返回问题描述，没问题时返回None。
+    重新登录会换一个新连接，丢掉旧连接上可能迟到的数据。
     BaoStock服务器会限速，多个进程同时取数并不更快，还更容易出现"网络接收错误"和"用户未登录"。
     """
     for attempt in range(1, tries + 1):
+        signal.alarm(QUERY_TIME_LIMIT)
         try:
-            rs = query(*args, **kwargs)
-            if rs.error_code == "0":
-                return bs_query(rs)
-            reason = rs.error_msg
-        except OSError as e:
+            df = bs_query(query(*args, **kwargs))
+            problem = check(df) if check else None
+            if problem is None:
+                return df
+            reason = f"数据校验未通过：{problem}"
+        except (OSError, BaoStockError, QueryTimeout) as e:
             reason = f"{type(e).__name__} {e}"
+        finally:
+            signal.alarm(0)
         wait = 5 * 2 ** (attempt - 1)
         print(f"第{attempt}次查询失败：{reason}，{wait}秒后重新登录重试", flush=True)
         try:
