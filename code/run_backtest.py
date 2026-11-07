@@ -1,17 +1,22 @@
-"""端到端最小回测：等权打分，三类信息集，扣费后与中证800全收益指数比较。
+"""样本外回测：等权打分、Ridge和XGBoost，三类信息集，扣费后与中证800全收益指数比较。
 
 规则见docs/adr/0003-rolling-training-and-portfolio-rules.md：
 - 样本为主口径的共同有效样本，三类信息集用同一样本；因子每月在截面换成排名百分位。
-- 扩展窗口，每年1月末重训：等权打分按训练期平均秩IC判断各因子方向。样本外期为2022年1月至2025年11月。
+- 扩展窗口，每年1月末重训，样本外期为2022年1月至2025年11月。等权打分按训练期平均秩IC判断各因子方向；
+  Ridge和XGBoost以下月收益的截面排名百分位为目标，超参数在2020-01至2021-06训练、2021-07至12验证，
+  只调一次（models.tune），XGBoost用5个固定种子取平均。
 - 剔除月末涨停后买入预测得分前20%，等权持有一个月；卖出按收盘价；单边0.15%加卖出印花税。
 - 辅助结果：信息集之间月度扣费后收益差的Newey-West检验，样本外秩IC，五分组检验，
   以及调仓日停牌或跌停、实际卖不出的持仓。
 当前面板还没有成长和杠杆因子（季度财报未下完），传统因子按dataset.available_factors取，
 补齐财报后要重跑。这一步只为跑通流程、检查时点对齐，结果不作结论。
 
-输出：results/backtest/下的CSV和summary.md
+输出：results/backtest/下的CSV和summary.md。每种模型一组CSV，文件名以ew_、ridge_、xgb_开头；
+tuning.csv是两种模型在验证期的全部网格结果。
 运行：uv run python code/run_backtest.py（先运行build_panel.py和build_esg.py）
 """
+from functools import partial
+
 import pandas as pd
 
 from backtest import (fit_equal_weight, paired_difference, performance, predict_equal_weight, rank_pct,
@@ -20,6 +25,7 @@ from common import PROCESSED, ROOT
 from dataset import available_factors, common_sample, load_months
 from factor_tests import ic_summary, monthly_ic, nw_mean_t, quintile_returns
 from factors import stock_monthly
+from models import LABEL, RIDGE_GRID, SEEDS, XGB_FIXED, XGB_GRID, fit_ridge, fit_xgb, predict, tune
 from run_factor_tests import NAMES, to_markdown
 
 OUT_DIR = ROOT / "results" / "backtest"
@@ -27,6 +33,8 @@ FIRST_TEST, LAST_TEST = "2022-01", "2025-11"
 INFO_SETS = {"基准信息集": [], "评分信息集": ["esg_level"], "分歧信息集": ["esg_level", "esg_div"]}
 # 增量检验：后一个信息集减前一个信息集
 COMPARISONS = [("评分信息集", "基准信息集"), ("分歧信息集", "评分信息集")]
+MODELS = {"等权打分": "ew", "Ridge": "ridge", "XGBoost": "xgb"}     # 模型名和结果文件的前缀
+TUNED = {"Ridge": (fit_ridge, RIDGE_GRID), "XGBoost": (fit_xgb, XGB_GRID)}
 
 
 def evaluate(scores: pd.DataFrame, sample: pd.DataFrame, bench: pd.Series) -> dict:
@@ -72,80 +80,110 @@ def main():
     sample = common_sample(df, features_all)
     ranked = sample.copy()
     ranked[features_all] = rank_pct(sample, features_all)
+    ranked[LABEL] = rank_pct(sample, ["ret_next"])["ret_next"]
     bench = pd.read_parquet(PROCESSED / "benchmark_monthly.parquet").set_index("month_end")["bench_ret_next"]
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    results, directions = {}, []
+    results, directions, coefs, tuning = {}, [], [], []
     for name, extra in INFO_SETS.items():
         features = traditional + extra
-        scores, windows = walk_forward(ranked, features, fit_equal_weight, predict_equal_weight,
-                                       FIRST_TEST, LAST_TEST)
-        results[name] = evaluate(scores, sample, bench)
-        for w in windows.itertuples():
-            directions.append({"信息集": name, "重训年份": w.year,
-                               "训练期": f"{w.train_first:%Y-%m}至{w.train_last:%Y-%m}",
-                               "训练月数": w.train_months, **{NAMES[f]: int(d) for f, d in w.model.items()}})
+        specs = {"等权打分": (fit_equal_weight, predict_equal_weight)}
+        for model, (fit, grid) in TUNED.items():
+            best, table = tune(ranked, features, fit, predict, grid)
+            tuning.append(table.assign(选中=[g == best for g in grid]).assign(模型=model, 信息集=name))
+            specs[model] = (partial(fit, **best), predict)
+        for model, (fit, pred) in specs.items():
+            print(f"{model}，{name}")
+            scores, windows = walk_forward(ranked, features, fit, pred, FIRST_TEST, LAST_TEST)
+            results[model, name] = evaluate(scores, sample, bench)
+            for w in windows.itertuples():
+                info = {"信息集": name, "重训年份": w.year, "训练期": f"{w.train_first:%Y-%m}至{w.train_last:%Y-%m}",
+                        "训练月数": w.train_months}
+                if model == "等权打分":
+                    directions.append({**info, **{NAMES[f]: int(d) for f, d in w.model.items()}})
+                elif model == "Ridge":
+                    m = w.model["models"][0]
+                    coefs.append({**info, "截距": m.intercept_,
+                                  **{NAMES[f]: c for f, c in zip(w.model["features"], m.coef_)}})
 
     def stack(key):
-        return pd.concat([r[key].assign(信息集=name) for name, r in results.items()], ignore_index=True)
+        return pd.concat([r[key].assign(模型=m, 信息集=n) for (m, n), r in results.items()], ignore_index=True)
 
-    metrics = pd.DataFrame([{"信息集": name, **r["metrics"]} for name, r in results.items()])
-    directions = pd.DataFrame(directions)
-    monthly = stack("port")
-    nets = {name: r["port"].set_index("month_end")["net"] for name, r in results.items()}
-    incremental = pd.DataFrame([{"比较": f"{a}减{b}", **paired_difference(nets[a], nets[b])}
-                                for a, b in COMPARISONS])
-    ic = pd.DataFrame([{"信息集": name, **ic_summary(r["ic"])} for name, r in results.items()])
-    quintiles = pd.concat([r["quintiles"].rename_axis("month_end").reset_index().assign(信息集=name)
-                           for name, r in results.items()], ignore_index=True)
+    def stack_series(key, value):
+        return pd.concat([r[key].rename(value).rename_axis("month_end").reset_index().assign(模型=m, 信息集=n)
+                          for (m, n), r in results.items()], ignore_index=True)
+
+    metrics = pd.DataFrame([{"模型": m, "信息集": n, **r["metrics"]} for (m, n), r in results.items()])
+    nets = {k: r["port"].set_index("month_end")["net"] for k, r in results.items()}
+    incremental = pd.DataFrame([{"模型": m, "比较": f"{a}减{b}", **paired_difference(nets[m, a], nets[m, b])}
+                                for m in MODELS for a, b in COMPARISONS])
+    ic = pd.DataFrame([{"模型": m, "信息集": n, **ic_summary(r["ic"])} for (m, n), r in results.items()])
+    quintiles = pd.concat([r["quintiles"].rename_axis("month_end").reset_index().assign(模型=m, 信息集=n)
+                           for (m, n), r in results.items()], ignore_index=True)
     trades = stack("trades")
     status = trade_status(trades[trades["before"] > trades["target"]], pd.DatetimeIndex(bench.index))
-    stuck = pd.concat([unsellable(r["trades"], status).assign(信息集=name) for name, r in results.items()],
+    stuck = pd.concat([unsellable(r["trades"], status).assign(模型=m, 信息集=n) for (m, n), r in results.items()],
                       ignore_index=True)
+    tuning = pd.concat(tuning, ignore_index=True)
+    tuning = tuning[["模型", "信息集"] + [c for c in tuning.columns if c not in ("模型", "信息集")]]
 
-    metrics.to_csv(OUT_DIR / "ew_metrics.csv", index=False)
-    monthly.to_csv(OUT_DIR / "ew_monthly.csv", index=False)
-    directions.to_csv(OUT_DIR / "ew_directions.csv", index=False)
-    stack("holdings").to_csv(OUT_DIR / "ew_holdings.csv", index=False)
-    incremental.to_csv(OUT_DIR / "ew_incremental.csv", index=False)
-    pd.concat([r["ic"].rename("ic").rename_axis("month_end").reset_index().assign(信息集=name)
-               for name, r in results.items()], ignore_index=True).to_csv(OUT_DIR / "ew_ic.csv", index=False)
-    quintiles.to_csv(OUT_DIR / "ew_quintiles.csv", index=False)
-    stuck.to_csv(OUT_DIR / "ew_unsellable.csv", index=False)
-    write_summary(metrics, directions, monthly, sample, traditional,
-                  incremental, ic, quintile_table(results), unsellable_table(stuck))
+    tables = {"metrics": metrics, "monthly": stack("port"), "holdings": stack("holdings"),
+              "incremental": incremental, "ic": stack_series("ic", "ic"), "quintiles": quintiles,
+              "unsellable": stuck}
+    for model, prefix in MODELS.items():
+        for key, t in tables.items():
+            t[t["模型"] == model].drop(columns="模型").to_csv(OUT_DIR / f"{prefix}_{key}.csv", index=False)
+    pd.DataFrame(directions).to_csv(OUT_DIR / "ew_directions.csv", index=False)
+    pd.DataFrame(coefs).to_csv(OUT_DIR / "ridge_coefs.csv", index=False)
+    tuning.to_csv(OUT_DIR / "tuning.csv", index=False)
+    write_summary(metrics, pd.DataFrame(directions), tables["monthly"], sample, traditional,
+                  incremental, ic, quintile_table(results), unsellable_table(stuck), tuning)
     print(metrics.round(4).to_string(index=False))
     print(incremental.round(4).to_string(index=False))
 
 
 def quintile_table(results: dict) -> pd.DataFrame:
-    """各信息集五组的月均下月收益和高减低的Newey-West t值，收益以百分比表示。"""
+    """各模型、各信息集五组的月均下月收益和高减低的Newey-West t值，收益以百分比表示。"""
     rows = []
-    for name, r in results.items():
+    for (model, name), r in results.items():
         q = r["quintiles"]
         mean, t = nw_mean_t(q["高减低"])
-        rows.append({"信息集": name, "月数": len(q), **{f"第{k}组(%)": q[k].mean() * 100 for k in range(1, 6)},
+        rows.append({"模型": model, "信息集": name, "月数": len(q),
+                     **{f"第{k}组(%)": q[k].mean() * 100 for k in range(1, 6)},
                      "高减低(%)": mean * 100, "高减低NW_t值": t})
     return pd.DataFrame(rows)
 
 
 def unsellable_table(stuck: pd.DataFrame) -> pd.DataFrame:
-    """按信息集和年份汇总卖不出的持仓，权重以百分比表示。"""
+    """按模型、信息集和年份汇总卖不出的持仓，每组最后一行为合计，权重以百分比表示。"""
     stuck = stuck.assign(年份=stuck["month_end"].dt.year.astype(str))
     rows = []
-    for (name, year), g in pd.concat([stuck, stuck.assign(年份="合计")]).groupby(["信息集", "年份"], sort=False):
-        rows.append({"信息集": name, "年份": year, "调仓月数": len(g), "应卖出次数": int(g["n_sell"].sum()),
-                     "停牌卖不出": int(g["n_suspended"].sum()), "跌停卖不出": int(g["n_limit_down"].sum()),
-                     "卖不出权重月均(%)": g["stuck_weight"].mean() * 100,
-                     "卖不出权重单月最高(%)": g["stuck_weight"].max() * 100,
-                     "卖不出占应卖权重(%)": g["stuck_weight"].sum() / g["sell_weight"].sum() * 100})
-    order = {name: i for i, name in enumerate(INFO_SETS)}
-    out = pd.DataFrame(rows)
-    return out.sort_values(["信息集", "年份"], key=lambda c: c.map(order) if c.name == "信息集" else c,
-                           kind="stable").reset_index(drop=True)
+    for (model, name), h in stuck.groupby(["模型", "信息集"], sort=False):
+        for year, g in [*h.groupby("年份"), ("合计", h)]:
+            rows.append({"模型": model, "信息集": name, "年份": year, "调仓月数": len(g),
+                         "应卖出次数": int(g["n_sell"].sum()), "停牌卖不出": int(g["n_suspended"].sum()),
+                         "跌停卖不出": int(g["n_limit_down"].sum()),
+                         "卖不出权重月均(%)": g["stuck_weight"].mean() * 100,
+                         "卖不出权重单月最高(%)": g["stuck_weight"].max() * 100,
+                         "卖不出占应卖权重(%)": g["stuck_weight"].sum() / g["sell_weight"].sum() * 100})
+    return pd.DataFrame(rows)
 
 
-def write_summary(metrics, directions, monthly, sample, traditional, incremental, ic, quintiles, stuck):
+def tuning_table(tuning: pd.DataFrame) -> pd.DataFrame:
+    """各模型、各信息集选中的超参数和验证期平均秩IC。"""
+    rows = []
+    for (model, name), g in tuning.groupby(["模型", "信息集"], sort=False):
+        chosen = g[g["选中"]].iloc[0]
+        params = [c for c in g.columns if c not in ("模型", "信息集", "选中", "验证期平均秩IC", "验证月数")]
+        params = {c: chosen[c] for c in params if pd.notna(chosen[c])}
+        rows.append({"模型": model, "信息集": name,
+                     "选中的超参数": "，".join(f"{k}={v:g}" for k, v in params.items()),
+                     "验证期平均秩IC": chosen["验证期平均秩IC"],
+                     "网格内最低": g["验证期平均秩IC"].min(), "网格内最高": g["验证期平均秩IC"].max()})
+    return pd.DataFrame(rows)
+
+
+def write_summary(metrics, directions, monthly, sample, traditional, incremental, ic, quintiles, stuck, tuning):
     month = sample["month_end"].dt.to_period("M")
     oos = sample[(month >= FIRST_TEST) & (month <= LAST_TEST)]
     per_month = oos.groupby("month_end").size()
@@ -153,29 +191,39 @@ def write_summary(metrics, directions, monthly, sample, traditional, incremental
     shown = metrics.copy()
     shown[pct] = (shown[pct] * 100).round(2)
     shown = shown.rename(columns={c: f"{c}(%)" for c in pct})
-    holdings = monthly.groupby("信息集")["n_holdings"].agg(["min", "max"]).reindex(list(INFO_SETS))
     fewest = monthly.loc[monthly["n_holdings"].idxmin(), "month_end"]
     limit_up = int((~oos.loc[oos["month_end"] == fewest, "can_buy"]).sum())
     lines = [
-        "# 端到端最小回测：等权打分",
+        "# 样本外回测：等权打分、Ridge和XGBoost",
         "",
-        "按ADR 0003跑通整条样本外流程，检查时点对齐和基准组合。当前面板还没有成长和杠杆因子，"
-        "只有等权打分一种模型，结果不作结论，季度财报补齐后要重跑。",
+        "按ADR 0003跑通三种模型的样本外流程。当前面板还没有成长和杠杆因子，结果不作结论，"
+        "季度财报补齐后要重跑（任务10、11）。",
         "",
         f"- 样本：主口径共同有效样本，样本外期{FIRST_TEST}至{LAST_TEST}，共{per_month.size}个月，"
         f"每月{per_month.min()}至{per_month.max()}只股票。",
         f"- 传统因子：{'、'.join(NAMES[f] for f in traditional)}。评分信息集加ESG评分水平，分歧信息集再加评级分歧。",
-        "- 规则：因子每月截面排名；每年1月末重训，按训练期平均秩IC定方向，得分为方向调整后排名的平均；"
-        "剔除月末涨停后买入得分前20%等权持有；单边0.15%加卖出印花税（2023-08-28前0.1%，之后0.05%）；卖出按收盘价。",
+        "- 训练：因子每月截面排名；扩展窗口，每年1月末重训。等权打分按训练期平均秩IC定方向，得分为方向调整后排名的平均。"
+        "Ridge和XGBoost的目标是下月收益的截面排名百分位；超参数只调一次，2020-01至2021-06训练、2021-07至12验证，"
+        "选验证期平均秩IC最高的一组，三类信息集用同一个网格、各自选择。"
+        f"XGBoost每次训练用{len(SEEDS)}个固定种子，得分取平均；固定参数为学习率{XGB_FIXED['learning_rate']}、"
+        f"行抽样{XGB_FIXED['subsample']}、列抽样{XGB_FIXED['colsample_bytree']}。",
+        "- 组合：剔除月末涨停后买入得分前20%等权持有；单边0.15%加卖出印花税（2023-08-28前0.1%，之后0.05%）；卖出按收盘价。",
         "- 口径：年化收益按几何平均；夏普比率为月收益减月度无风险利率（年1.5%折算）后的均值除以标准差乘√12；"
         "最大回撤按月末净值；年化超额收益为组合与中证800全收益指数年化收益之差；信息比率用月度超额收益；"
         "换手率为单边，首月建仓计100%，期末不清仓。",
-        f"- 每月持股：{'；'.join(f'{k}{v['min']}至{v['max']}只' for k, v in holdings.iterrows())}。"
+        f"- 每月持股{monthly['n_holdings'].min()}至{monthly['n_holdings'].max()}只。"
         f"持股最少的是{fewest:%Y-%m-%d}，当月共同有效样本中有{limit_up}只月末涨停、买不进。",
         "",
         "## 扣费后绩效",
         "",
         to_markdown(shown),
+        "",
+        "## 超参数选择",
+        "",
+        "Ridge的候选为正则化强度alpha取0.1至10000的6个值；XGBoost的候选为树深2或4、树的棵数100或300、"
+        "叶子最少样本50或200，共8组。全部网格结果见tuning.csv。",
+        "",
+        to_markdown(tuning_table(tuning)),
         "",
         "## 增量检验",
         "",
@@ -206,9 +254,9 @@ def write_summary(metrics, directions, monthly, sample, traditional, incremental
         "",
         to_markdown(stuck, digits=2),
         "",
-        "## 各次重训的训练期和因子方向",
+        "## 等权打分各次重训的训练期和因子方向",
         "",
-        "1为因子值越高得分越高，-1为越低得分越高。",
+        "1为因子值越高得分越高，-1为越低得分越高。Ridge各次重训的系数见ridge_coefs.csv。",
         "",
         to_markdown(directions),
         "",
