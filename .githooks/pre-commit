@@ -1,0 +1,12 @@
+#!/bin/sh
+# 提交前运行全部测试，任何一项不通过就拒绝提交。测试里包括检查BaoStock查询写法的一条：
+# code/下除common.py以外，不能直接调用bs.query_*，调用bs_query_retry时要传入check。
+# 测试针对的是工作区里的文件，不只是暂存区。
+#
+# 启用：在仓库里运行一次 git config core.hooksPath .githooks
+# 这个设置存在仓库的.git/config里，同一仓库的worktree共用；新克隆的仓库要再运行一次。
+cd "$(git rev-parse --show-toplevel)" || exit 1
+if ! uv run pytest -q; then
+    echo "测试没有通过，已拒绝提交。改好后再提交。" >&2
+    exit 1
+fi

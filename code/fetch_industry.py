@@ -11,6 +11,16 @@ import pandas as pd
 
 from common import RAW, baostock_session, bs_query_retry
 
+# 2017年末全市场约3500只股票，少于这个数说明数据不全
+MIN_STOCKS = 3000
+
+
+def check_industry(df):
+    """全市场的行业分类：股票数不少于MIN_STOCKS只，代码不重复。"""
+    if len(df) < MIN_STOCKS or not df["code"].is_unique:
+        return f"只有{len(df)}行、{df['code'].nunique()}只不同股票，应不少于{MIN_STOCKS}只"
+    return None
+
 
 def main():
     constituents = pd.read_csv(RAW / "baostock" / "constituents.csv", usecols=["month_end"])
@@ -22,7 +32,7 @@ def main():
             out = out_dir / f"{day}.csv"
             if out.exists():
                 continue
-            df = bs_query_retry(bs.query_stock_industry, date=day)
+            df = bs_query_retry(bs.query_stock_industry, date=day, check=check_industry)
             df.to_csv(out, index=False, encoding="utf-8-sig")
             print(day, len(df), "只，分类更新日", df["updateDate"].iloc[0], flush=True)
 

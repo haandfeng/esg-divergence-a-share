@@ -31,11 +31,18 @@ FIELDS = ("date,code,open,high,low,close,preclose,volume,amount,turn,"
 DAILY_DIR = RAW / "baostock" / "daily"
 
 
+def check_basic(df: pd.DataFrame):
+    """证券基本资料含全部股票和指数，2025年已超过9000条；少于5000条或代码重复说明数据不全。"""
+    if len(df) < 5000 or not df["code"].is_unique:
+        return f"只有{len(df)}行、{df['code'].nunique()}个不同代码"
+    return None
+
+
 def load_stock_basic() -> pd.DataFrame:
     """读取证券基本资料（上市日、退市日、状态）；本地没有时从BaoStock取一次。"""
     path = RAW / "baostock" / "stock_basic.csv"
     if not path.exists():
-        basic = bs_query_retry(bs.query_stock_basic)
+        basic = bs_query_retry(bs.query_stock_basic, check=check_basic)
         basic.to_csv(path, index=False, encoding="utf-8-sig")
     return pd.read_csv(path, dtype=str).fillna("").set_index("code")
 
