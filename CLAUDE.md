@@ -64,6 +64,8 @@ uv sync
 uv run python code/fetch_constituents.py
 ```
 
+接手时先运行`uv run python code/data_status.py`，看各类原始数据取到多少、日志最后几行和有没有取数进程在运行。
+
 脚本按以下顺序运行，每个脚本开头写明数据含义、时点处理和输出位置：
 
 1. 取数：`fetch_constituents.py`、`fetch_index.py`、`fetch_prices.py`、`fetch_industry.py`、`fetch_financials_bs.py`（约10小时，可中断续取）。
