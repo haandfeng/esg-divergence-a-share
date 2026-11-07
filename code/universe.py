@@ -6,10 +6,12 @@ BaoStock有五个月末的名单没赶上指数的定期调整：2021-06-30、20
 """
 import pandas as pd
 
+from common import to_ns
+
 
 def review_effective_dates(trading_days) -> pd.DatetimeIndex:
     """沪深300和中证500定期调整的生效日：每年6月和12月第二个星期五的下一个交易日。"""
-    days = pd.DatetimeIndex(sorted(set(pd.to_datetime(trading_days))))
+    days = to_ns(pd.Index(trading_days)).unique().sort_values()
     dates = []
     for year in range(days[0].year, days[-1].year + 1):
         for month in (6, 12):
@@ -18,7 +20,7 @@ def review_effective_dates(trading_days) -> pd.DatetimeIndex:
             later = days[days > second_friday]
             if len(later):
                 dates.append(later[0])
-    return pd.DatetimeIndex(dates).astype("datetime64[ns]")
+    return to_ns(dates)
 
 
 def fix_stale_constituents(cons: pd.DataFrame, effective_dates: pd.DatetimeIndex) -> pd.DataFrame:

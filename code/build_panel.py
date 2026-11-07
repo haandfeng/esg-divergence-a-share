@@ -16,7 +16,7 @@
 """
 import pandas as pd
 
-from common import PROCESSED, RAW
+from common import PROCESSED, RAW, to_ns
 from factors import load_reports, month_end_calendar, parse_industry, report_asof, stock_monthly
 from universe import fix_stale_constituents, review_effective_dates
 
@@ -26,7 +26,7 @@ FACTORS = ["ep", "bp", "roe", "rev_growth", "np_growth", "debt_ratio",
 
 def load_constituents(trading_days) -> pd.DataFrame:
     cons = pd.read_csv(RAW / "baostock" / "constituents.csv", dtype=str)
-    cons["month_end"] = pd.to_datetime(cons["month_end"]).astype("datetime64[ns]")
+    cons["month_end"] = to_ns(cons["month_end"])
     cons = fix_stale_constituents(cons, review_effective_dates(trading_days))
     replaced = cons.loc[cons["list_month_end"] != cons["month_end"], ["index_name", "month_end", "list_month_end"]]
     for row in replaced.drop_duplicates().itertuples(index=False):
@@ -54,17 +54,17 @@ def load_industry(month_ends) -> pd.DataFrame:
         return pd.DataFrame({"month_end": pd.Series(dtype="datetime64[ns]"), "code": pd.Series(dtype=str),
                              "ind_letter": pd.Series(dtype=str), "industry": pd.Series(dtype=str)})
     industry = pd.concat(frames, ignore_index=True)
-    industry["month_end"] = industry["month_end"].astype("datetime64[ns]")
+    industry["month_end"] = to_ns(industry["month_end"])
     return pd.concat([industry[["month_end", "code"]], parse_industry(industry["industry"])], axis=1)
 
 
 def benchmark_monthly(calendar: pd.DatetimeIndex) -> pd.DataFrame:
     """中证800全收益指数和价格指数在每个月末之后一个月的收益。"""
     total = pd.read_csv(RAW / "csindex" / "H00906.csv", usecols=["日期", "收盘"])
-    total = pd.Series(total["收盘"].to_numpy(), index=pd.to_datetime(total["日期"]).astype("datetime64[ns]"))
+    total = pd.Series(total["收盘"].to_numpy(), index=to_ns(total["日期"].to_numpy()))
     price = pd.read_parquet(RAW / "baostock" / "index_000906.parquet")
     price = pd.Series(pd.to_numeric(price["close"]).to_numpy(),
-                      index=pd.to_datetime(price["date"]).astype("datetime64[ns]"))
+                      index=to_ns(price["date"].to_numpy()))
     out = pd.DataFrame({"month_end": calendar})
     for name, series in [("bench_ret_next", total), ("bench_price_ret_next", price)]:
         level = series.sort_index().reindex(calendar, method="ffill")

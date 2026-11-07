@@ -10,7 +10,7 @@ BaoStock返回的字段都是字符串，停牌日的换手率是空字符串。
 """
 import pandas as pd
 
-from common import PROCESSED, RAW
+from common import PROCESSED, RAW, to_ns
 
 NUMERIC = ["open", "high", "low", "close", "preclose", "volume", "amount", "turn",
            "pctChg", "peTTM", "pbMRQ", "psTTM", "pcfNcfTTM", "tradestatus", "isST"]
@@ -21,7 +21,7 @@ RENAME = {"peTTM": "pe_ttm", "pbMRQ": "pb_mrq", "psTTM": "ps_ttm",
 def load_one(path) -> pd.DataFrame:
     """读一只股票的原始日线，转成数值类型。"""
     raw = pd.read_parquet(path)
-    df = pd.DataFrame({"date": pd.to_datetime(raw["date"]).astype("datetime64[ns]"),
+    df = pd.DataFrame({"date": to_ns(raw["date"]),
                        "code": raw["code"].astype(str)})
     for col in NUMERIC:
         df[col] = pd.to_numeric(raw[col], errors="coerce")

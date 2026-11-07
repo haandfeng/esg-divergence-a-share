@@ -1,0 +1,57 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from common import to_ns
+
+
+@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+def test_series_of_any_precision_becomes_ns(unit):
+    s = pd.Series(pd.to_datetime(["2020-01-31", "2020-02-28"]).as_unit(unit), index=[5, 7], name="month_end")
+    out = to_ns(s)
+    assert out.dtype == "datetime64[ns]"
+    assert list(out.index) == [5, 7] and out.name == "month_end"
+    assert list(out) == [pd.Timestamp("2020-01-31"), pd.Timestamp("2020-02-28")]
+
+
+def test_strings_list_and_index():
+    expected = pd.DatetimeIndex(["2023-08-28", "2025-12-31"]).as_unit("ns")
+    for values in [["2023-08-28", "2025-12-31"], np.array(["2023-08-28", "2025-12-31"]),
+                   pd.Index(["2023-08-28", "2025-12-31"]), pd.DatetimeIndex(expected).as_unit("s")]:
+        out = to_ns(values)
+        assert isinstance(out, pd.DatetimeIndex) and out.dtype == "datetime64[ns]"
+        assert out.equals(expected)
+
+
+def test_string_series():
+    out = to_ns(pd.Series(["2020-01-31", None]))
+    assert out.dtype == "datetime64[ns]" and out.isna().tolist() == [False, True]
+
+
+def test_merge_asof_works_across_precisions():
+    left = pd.DataFrame({"month_end": pd.to_datetime(["2020-05-29"]).as_unit("s")})
+    right = pd.DataFrame({"avail_date": pd.to_datetime(["2020-04-30"]).as_unit("us"), "x": [1.0]})
+    left["month_end"], right["avail_date"] = to_ns(left["month_end"]), to_ns(right["avail_date"])
+    out = pd.merge_asof(left, right, left_on="month_end", right_on="avail_date")
+    assert out["x"].tolist() == [1.0]
+
+
+def test_importing_compute_modules_in_a_thread():
+    import importlib
+    import sys
+    import threading
+
+    errors = []
+
+    def work():
+        try:
+            for name in ["common", "factors", "universe"]:
+                sys.modules.pop(name, None)
+                importlib.import_module(name)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    t = threading.Thread(target=work)
+    t.start()
+    t.join()
+    assert errors == []

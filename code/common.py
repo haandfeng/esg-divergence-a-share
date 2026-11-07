@@ -22,9 +22,6 @@ class QueryTimeout(BaseException):
 def _on_alarm(signum, frame):
     raise QueryTimeout(f"单次查询超过{QUERY_TIME_LIMIT}秒")
 
-
-signal.signal(signal.SIGALRM, _on_alarm)
-
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
 PROCESSED = ROOT / "data" / "processed"
@@ -32,6 +29,18 @@ PROCESSED = ROOT / "data" / "processed"
 # 行情从2016年起取，比样本期多出两年，留给动量、波动率等需要回看历史的因子
 START_DATE = "2016-01-01"
 END_DATE = "2025-12-31"
+
+
+def to_ns(values):
+    """把日期统一转成纳秒精度的datetime64[ns]。
+
+    pandas 3读日期的默认精度不一定是纳秒，两边精度不同时merge_asof会报错，合并和对齐也可能出错，
+    所以合并或对齐之前，日期列都先经过这个函数。values可以是Series、Index、数组或列表，
+    元素可以是字符串或日期。传入Series时保留它的索引和名称，其余情况返回DatetimeIndex。
+    """
+    if isinstance(values, pd.Series):
+        return pd.to_datetime(values).astype("datetime64[ns]")
+    return pd.DatetimeIndex(pd.to_datetime(values)).astype("datetime64[ns]")
 
 
 @contextlib.contextmanager
@@ -76,6 +85,9 @@ def bs_query_retry(query, *args, check=None, tries: int = 6, **kwargs) -> pd.Dat
     BaoStock服务器会限速，多个进程同时取数并不更快，还更容易出现"网络接收错误"和"用户未登录"。
     """
     for attempt in range(1, tries + 1):
+        # 每次查询前才注册闹钟处理函数，不在导入时注册：signal.signal只能在主线程调用，
+        # 导入时注册会让在子线程里导入factors等计算模块的代码直接报错
+        signal.signal(signal.SIGALRM, _on_alarm)
         signal.alarm(QUERY_TIME_LIMIT)
         try:
             df = bs_query(query(*args, **kwargs))

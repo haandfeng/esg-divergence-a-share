@@ -9,6 +9,8 @@
 import numpy as np
 import pandas as pd
 
+from common import to_ns
+
 # 创业板注册制改革后涨跌幅限制放宽到20%的首个交易日
 CHINEXT_REFORM = pd.Timestamp("2020-08-24")
 
@@ -16,7 +18,7 @@ CHINEXT_REFORM = pd.Timestamp("2020-08-24")
 def month_end_calendar(trading_days) -> pd.DatetimeIndex:
     """由交易日序列得到每个月的最后一个交易日。"""
     days = pd.Series(pd.to_datetime(trading_days)).drop_duplicates().sort_values()
-    return pd.DatetimeIndex(days.groupby(days.dt.to_period("M")).max().to_numpy()).astype("datetime64[ns]")
+    return to_ns(days.groupby(days.dt.to_period("M")).max().to_numpy())
 
 
 def limit_ratio(codes: pd.Series, dates: pd.Series, is_st: pd.Series) -> pd.Series:
@@ -116,8 +118,8 @@ def report_metrics(profit: pd.DataFrame, balance: pd.DataFrame) -> pd.DataFrame:
     """
     p = pd.DataFrame({
         "code": profit["code"],
-        "period_end": pd.to_datetime(profit["statDate"]),
-        "avail_p": pd.to_datetime(profit["pubDate"]),
+        "period_end": to_ns(profit["statDate"]),
+        "avail_p": to_ns(profit["pubDate"]),
         "net_profit": pd.to_numeric(profit["netProfit"], errors="coerce"),
         "np_margin": pd.to_numeric(profit["npMargin"], errors="coerce"),
     })
@@ -131,8 +133,8 @@ def report_metrics(profit: pd.DataFrame, balance: pd.DataFrame) -> pd.DataFrame:
 
     b = pd.DataFrame({
         "code": balance["code"],
-        "period_end": pd.to_datetime(balance["statDate"]),
-        "avail_b": pd.to_datetime(balance["pubDate"]),
+        "period_end": to_ns(balance["statDate"]),
+        "avail_b": to_ns(balance["pubDate"]),
         "debt_ratio": pd.to_numeric(balance["liabilityToAsset"], errors="coerce"),
     })
     m = p.merge(b, on=["code", "period_end"], how="outer")
@@ -174,13 +176,14 @@ def report_asof(keys: pd.DataFrame, reports: pd.DataFrame, max_age_days: int = 4
 
     keys：含month_end、code列。报告期距月末超过max_age_days天的视为过期，指标置为缺失。
     """
-    # pandas 3读日期的默认精度不一定相同，merge_asof要求两边的日期类型完全一致。
+    # merge_asof要求两边的日期精度完全一致，所以日期先统一转成纳秒。
     # 同一天公布多期时，merge_asof取排在最后的一行，所以要稳定排序并让报告期最新的排在最后
-    table = latest_available(reports).astype(
-        {"code": "str", "avail_date": "datetime64[ns]", "period_end": "datetime64[ns]"}).sort_values(
+    table = latest_available(reports)
+    table = table.assign(code=table["code"].astype(str), avail_date=to_ns(table["avail_date"]),
+                         period_end=to_ns(table["period_end"])).sort_values(
         ["avail_date", "period_end"], kind="stable")
-    left = keys[["month_end", "code"]].astype(
-        {"code": "str", "month_end": "datetime64[ns]"}).sort_values("month_end")
+    left = keys[["month_end", "code"]]
+    left = left.assign(code=left["code"].astype(str), month_end=to_ns(left["month_end"])).sort_values("month_end")
     merged = pd.merge_asof(left, table, left_on="month_end", right_on="avail_date",
                            by="code", direction="backward", allow_exact_matches=False)
     stale = (merged["month_end"] - merged["period_end"]).dt.days > max_age_days
