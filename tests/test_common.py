@@ -55,3 +55,37 @@ def test_importing_compute_modules_in_a_thread():
     t.start()
     t.join()
     assert errors == []
+
+
+def test_blacklist_stops_immediately_without_retrying(monkeypatch):
+    import common
+
+    class Blacklisted:
+        error_code, error_msg = "10001011", "黑名单用户，请与管理员联系"
+
+    calls = []
+    monkeypatch.setattr(common.time, "sleep", lambda s: calls.append(("sleep", s)))
+    monkeypatch.setattr(common.bs, "logout", lambda: calls.append("logout"))
+    monkeypatch.setattr(common.bs, "login", lambda: calls.append("login"))
+
+    def query():
+        calls.append("query")
+        return Blacklisted()
+
+    with pytest.raises(common.BaoStockBlacklisted):
+        common.bs_query_retry(query, check=lambda d: None)
+    assert calls == ["query"]                                   # 没有重新登录，也没有等待重试
+
+
+def test_blacklist_during_paging_is_also_fatal():
+    import common
+
+    class Paging:
+        error_code, error_msg, fields = "0", "success", ["a"]
+
+        def next(self):                      # 翻页时服务器返回黑名单，next()返回False
+            self.error_code, self.error_msg = "10001011", "黑名单用户，请与管理员联系"
+            return False
+
+    with pytest.raises(common.BaoStockBlacklisted):
+        common.bs_query(Paging())

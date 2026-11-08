@@ -59,6 +59,13 @@ class BaoStockError(RuntimeError):
     """BaoStock查询失败，或返回的数据没通过校验。"""
 
 
+class BaoStockBlacklisted(BaoStockError):
+    """BaoStock因请求过多把当前用户列入黑名单（错误码10001011）。重试只会加重处罚，要立即停止。"""
+
+
+BLACKLIST_CODE = "10001011"
+
+
 def bs_query(rs) -> pd.DataFrame:
     """把BaoStock的查询结果转成DataFrame，查询出错时抛出异常。
 
@@ -67,11 +74,15 @@ def bs_query(rs) -> pd.DataFrame:
     还可能被下一次查询读到，混进别的股票的文件。所以只检查错误代码不够，
     调用方还要用check参数校验数据本身，见bs_query_retry。
     """
+    if rs.error_code == BLACKLIST_CODE:
+        raise BaoStockBlacklisted(f"查询失败：{rs.error_code} {rs.error_msg}")
     if rs.error_code != "0":
         raise BaoStockError(f"查询失败：{rs.error_code} {rs.error_msg}")
     rows = []
     while rs.next():
         rows.append(rs.get_row_data())
+    if rs.error_code == BLACKLIST_CODE:
+        raise BaoStockBlacklisted(f"翻页失败：{rs.error_code} {rs.error_msg}")
     if rs.error_code != "0":
         raise BaoStockError(f"翻页失败：{rs.error_code} {rs.error_msg}")
     return pd.DataFrame(rows, columns=rs.fields)
@@ -95,6 +106,8 @@ def bs_query_retry(query, *args, check=None, tries: int = 6, **kwargs) -> pd.Dat
             if problem is None:
                 return df
             reason = f"数据校验未通过：{problem}"
+        except BaoStockBlacklisted:
+            raise
         except (OSError, BaoStockError, QueryTimeout) as e:
             reason = f"{type(e).__name__} {e}"
         finally:

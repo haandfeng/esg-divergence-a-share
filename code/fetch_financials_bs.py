@@ -9,10 +9,14 @@ BaoStock保留各期最初公布的数字和公告日期（pubDate），也包�
 上下限为2016年一季报和2025年三季报。每个报告期查两张表：盈利能力（profit）和偿债能力（balance）。
 每次返回的代码和报告期要与所查的一致，防止迟到的数据混进来，见common.py。
 逐期查询约0.5秒一次，全部取完约需10小时；每只股票取完才落盘，中断后重跑即可续取。
+2026-11-07取到905/1377只时被BaoStock列入黑名单，次日解除。续取时每只股票之间停顿STOCK_PAUSE秒，
+再遇到黑名单立即停止（common.BaoStockBlacklisted），不自动重试。
 
 输出：data/raw/baostock/financials/profit/<代码>.parquet、balance/<代码>.parquet
 运行：uv run python code/fetch_financials_bs.py
 """
+import time
+
 import baostock as bs
 import pandas as pd
 
@@ -22,6 +26,7 @@ TABLES = {"profit": bs.query_profit_data, "balance": bs.query_balance_data}
 FIRST_PERIOD = pd.Timestamp("2016-03-31")
 LAST_PERIOD = pd.Timestamp("2025-09-30")
 LOOKBACK_MONTHS = 24
+STOCK_PAUSE = 5   # 每只股票取完后停顿的秒数，降低请求频率
 OUT_DIR = RAW / "baostock" / "financials"
 
 
@@ -60,6 +65,7 @@ def main():
                           for p in periods]
                 pd.concat(frames, ignore_index=True).to_parquet(outs[table], index=False)
             print(f"{i}/{len(spans)} {code} {len(periods)}个报告期", flush=True)
+            time.sleep(STOCK_PAUSE)
 
 
 if __name__ == "__main__":
