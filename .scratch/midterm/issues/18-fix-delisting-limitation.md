@@ -6,11 +6,11 @@
 
 **Blocked by:** 无
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] 改写`docs/research-limitations.md`的退市一行。现在的说法是“持仓缺下月收益的个数记在`missing_ret`列”，实际上三种模型的`missing_ret`合计都是0：下月收益由前向填充的净值计算，不会缺失，这一列测不出退市的影响。应写成：规则是股票停止交易后收益记为0；`missing_ret`恒为0，不能用来判断；任务11运行后核对过，样本外没有股票在下月月末前停止行情，本次数字没有受影响。该文件开头写明“这里不抄数字”，所以不抄具体数字，出处指向`11-formal-comparison.md`的Comments
-- [ ] 交接文档第十三节第11项的“研究局限”一条，改成指向`docs/research-limitations.md`，只保留本次结果特有的内容（样本外没有受退市影响），不再重复其余几条局限的正文
-- [ ] 核对改完后两处的说法一致，且各条局限只在`docs/research-limitations.md`里出现一次
+- [x] 改写`docs/research-limitations.md`的退市一行。现在的说法是“持仓缺下月收益的个数记在`missing_ret`列”，实际上三种模型的`missing_ret`合计都是0：下月收益由前向填充的净值计算，不会缺失，这一列测不出退市的影响。应写成：规则是股票停止交易后收益记为0；`missing_ret`恒为0，不能用来判断；任务11运行后核对过，样本外没有股票在下月月末前停止行情，本次数字没有受影响。该文件开头写明“这里不抄数字”，所以不抄具体数字，出处指向`11-formal-comparison.md`的Comments
+- [x] 交接文档第十三节第11项的“研究局限”一条，改成指向`docs/research-limitations.md`，只保留本次结果特有的内容（样本外没有受退市影响），不再重复其余几条局限的正文
+- [x] 核对改完后两处的说法一致，且各条局限只在`docs/research-limitations.md`里出现一次
 
 ## Comments
 
