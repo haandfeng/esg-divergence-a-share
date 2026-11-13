@@ -44,9 +44,9 @@
 
   依赖：无。财报覆盖率这一项要等第1项完成后才能通过。
 - [x] **A3. 提交前自动运行测试。** 2026-11-07完成：`.githooks/pre-commit`，启用方法见钩子文件开头；顺带给取数脚本里5处没传`check`的查询补上了校验。 加一个git pre-commit钩子，做两件事：运行`uv run pytest -q`；检查`common.py`以外有没有直接调用`bs.query_*`，BaoStock查询都要经过`bs_query_retry`并传入`check`。测试失败或发现直接调用时，拒绝提交。依赖：无。
-- [ ] **A4. 审查规则和数据事实分开存放。** 把CLAUDE.md里"研究设计的硬约束"移到`CODING_STANDARDS.md`，审查时读取。已核实的数据事实集中到`docs/data-notes.md`，例如BaoStock的涨跌幅已含分红、市盈率在财报公告当天更新、东方财富停用的原因、ESG评级年度的含义。CLAUDE.md只留指向这两个文件的一行。依赖：无。
+- [x] **A4. 审查规则和数据事实分开存放。** 2026-11-13完成：`CODING_STANDARDS.md`、`docs/data-notes.md`，指针在CLAUDE.md“动手前读什么”一节（任务05）。 把CLAUDE.md里"研究设计的硬约束"移到`CODING_STANDARDS.md`，审查时读取。已核实的数据事实集中到`docs/data-notes.md`，例如BaoStock的涨跌幅已含分红、市盈率在财报公告当天更新、东方财富停用的原因、ESG评级年度的含义。CLAUDE.md只留指向这两个文件的一行。依赖：无。
 - [ ] **A5. 提交前的简单审查。** 不再做多角度、多核查员的大规模审查。每次提交前由一个子代理读暂存区的diff，对照`CODING_STANDARDS.md`列出少量确有问题的地方，由作者决定改不改。参考 https://claude.dev/blog/solving-code-review-at-anthropic/ 搭一个简单版本，做法写成项目技能，或在CLAUDE.md里写一行。审查子代理可以交给DSH运行。依赖：A4。
-- [ ] **A6. 精简CLAUDE.md。** 进度只记在交接文档和这份清单里，删掉CLAUDE.md里的进度句。"文件与版本"一节移到`docs/drafts-status.md`，CLAUDE.md留一行提示：修改开题报告、文献综述或答辩材料前先读它。再逐句删掉写不写模型都会照做的句子。依赖：A1、A4。
+- [x] **A6. 精简CLAUDE.md。** 2026-11-13完成：141行减到56行，稿件版本说明在`docs/drafts-status.md`，删掉的条目写在任务05的提交说明里。 进度只记在交接文档和这份清单里，删掉CLAUDE.md里的进度句。"文件与版本"一节移到`docs/drafts-status.md`，CLAUDE.md留一行提示：修改开题报告、文献综述或答辩材料前先读它。再逐句删掉写不写模型都会照做的句子。依赖：A1、A4。
 - [x] **A7. 统一日期精度。** 2026-11-07完成：`common.to_ns`。 在`common.py`里加一个把日期列转成`datetime64[ns]`的函数，配上测试，各脚本改用它，然后删掉CLAUDE.md里对应的说明。依赖：无。
 
 ## 三、实证主线
