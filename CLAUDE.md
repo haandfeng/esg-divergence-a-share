@@ -33,6 +33,7 @@ Python环境用uv管理，从项目根目录运行，如`uv run python code/data
 - `data/raw/`放外部取得的原始数据，取得后不再修改，覆盖其中的文件前先留一份副本；`data/processed/`由脚本生成。每次取数都在`data/数据来源记录.md`里追加一条。
 - 只用免费数据来源，Wind和CSMAR都用不了，见`docs/adr/0002-free-data-and-esg-design.md`。
 - 提交前钩子会运行`uv run pytest -q`，启用方法见`.githooks/pre-commit`开头的说明。多个会话共用同一个暂存区，钩子只放行带路径的提交：`git commit -m "说明" -- <路径>`，新文件先`git add`；裸提交会被拒绝，确实要提交全部暂存内容时设`ALLOW_BARE_COMMIT=1`。
+- 提交涉及代码、测试或稿件时，先按`.claude/skills/light-review/SKILL.md`做一次简单审查：只用一个审查者，优先交给DSH，只列少量确有问题的地方，由作者决定改不改。
 
 ## 写作约定
 
