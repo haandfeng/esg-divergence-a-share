@@ -186,3 +186,98 @@ def test_rank_pct_ranks_within_each_month_only():
     df = pd.DataFrame({"month_end": pd.to_datetime(["2022-01-28"] * 3 + ["2022-02-28"] * 3),
                        "a": [10, 30, 20, 1000, 1, 5]})
     assert rank_pct(df, ["a"])["a"].tolist() == pytest.approx([1 / 3, 1.0, 2 / 3, 1.0, 1 / 3, 2 / 3])
+
+
+def range_inputs():
+    # 两种模型、两个信息集的小表，范围都是手算的
+    keys = pd.DataFrame({"模型": ["A", "A", "B", "B"], "信息集": ["x", "y", "x", "y"]})
+    metrics = keys.assign(年化收益=[0.05, 0.07, 0.03, 0.07], 年化超额收益=[0.01, 0.02, -0.01, 0.04],
+                          信息比率=[0.1, 0.3, -0.2, 0.3], 夏普比率=[0.5, 0.2, 0.4, 0.3],
+                          最大回撤=[0.10, 0.15, 0.12, 0.30], 月均单边换手率=[0.40, 0.30, 0.50, 0.60])
+    ic = keys.assign(IC均值=[0.04, 0.05, 0.06, 0.02], NW_t值=[2.0, 1.5, 3.0, 0.5])
+    incremental = pd.DataFrame({"模型": ["A", "B"], "比较": ["y减x", "y减x"],
+                                "月均收益差": [0.0010, -0.0004], "NW_t值": [1.2, -0.7]})
+    quintiles = keys.assign(**{"高减低(%)": [0.3, 0.2, 0.9, 0.2], "高减低NW_t值": [0.5, 0.4, 1.1, 0.4]})
+    # 年份为各年和合计两种行，合计行在后；只有“合计”行进入范围，2022年的数更大，用来确认没有取错行
+    stuck = pd.concat([keys.assign(年份="2022", **{"卖不出权重月均(%)": 9.0, "卖不出权重单月最高(%)": 9.0,
+                                                 "卖不出占应卖权重(%)": 9.0}),
+                       keys.assign(年份="合计", **{"卖不出权重月均(%)": [0.20, 0.10, 0.05, 0.30],
+                                                  "卖不出权重单月最高(%)": [2.0, 1.0, 0.5, 3.0],
+                                                  "卖不出占应卖权重(%)": [0.4, 0.2, 0.1, 0.6]})], ignore_index=True)
+    return metrics, ic, incremental, quintiles, stuck
+
+
+def test_summary_ranges_give_min_max_and_the_combinations_that_reach_them():
+    from backtest import summary_ranges
+
+    r = summary_ranges(*range_inputs()).set_index("指标")
+    # 年化收益3%至7%，7%在A、y和B、y同时取到，两个组合都要列出；乘100后以百分比表示
+    assert (r.loc["年化收益(%)", "最小值"], r.loc["年化收益(%)", "最小值出自"]) == (pytest.approx(3.0), "B，x")
+    assert r.loc["年化收益(%)", "最大值"] == pytest.approx(7.0)
+    assert r.loc["年化收益(%)", "最大值出自"] == "A，y；B，y"
+    assert (r.loc["年化超额收益(%)", "最小值"], r.loc["年化超额收益(%)", "最小值出自"]) == (pytest.approx(-1.0), "B，x")
+    assert (r.loc["年化超额收益(%)", "最大值"], r.loc["年化超额收益(%)", "最大值出自"]) == (pytest.approx(4.0), "B，y")
+    assert (r.loc["信息比率", "最小值"], r.loc["信息比率", "最小值出自"]) == (pytest.approx(-0.2), "B，x")
+    # 夏普比率的最大值在A、x，最小值在A、y，防止最小和最大的组合写反
+    assert (r.loc["夏普比率", "最大值"], r.loc["夏普比率", "最大值出自"]) == (pytest.approx(0.5), "A，x")
+    assert (r.loc["夏普比率", "最小值"], r.loc["夏普比率", "最小值出自"]) == (pytest.approx(0.2), "A，y")
+    assert (r.loc["最大回撤(%)", "最小值"], r.loc["最大回撤(%)", "最大值"]) == (pytest.approx(10.0), pytest.approx(30.0))
+    assert r.loc["最大回撤(%)", "最大值出自"] == "B，y"
+
+
+def test_summary_ranges_split_turnover_by_model_and_use_the_total_rows_of_unsellable():
+    from backtest import summary_ranges
+
+    r = summary_ranges(*range_inputs()).set_index("指标")
+    # 换手率按模型分开：A为30%至40%，B为50%至60%，组合只写信息集
+    a, b = r.loc["月均单边换手率(%)，A"], r.loc["月均单边换手率(%)，B"]
+    assert (a["最小值"], a["最小值出自"], a["最大值"], a["最大值出自"]) == (pytest.approx(30.0), "y", pytest.approx(40.0), "x")
+    assert (b["最小值"], b["最小值出自"], b["最大值"], b["最大值出自"]) == (pytest.approx(50.0), "x", pytest.approx(60.0), "y")
+    # 秩IC、增量检验（收益差乘100）、五分组
+    assert (r.loc["秩IC均值", "最小值"], r.loc["秩IC均值", "最小值出自"]) == (pytest.approx(0.02), "B，y")
+    assert (r.loc["秩IC的NW_t值", "最大值"], r.loc["秩IC的NW_t值", "最大值出自"]) == (pytest.approx(3.0), "B，x")
+    assert (r.loc["增量检验的NW_t值", "最小值"], r.loc["增量检验的NW_t值", "最小值出自"]) == (pytest.approx(-0.7), "B，y减x")
+    assert r.loc["增量检验月均收益差(%)", "最小值"] == pytest.approx(-0.04)
+    assert r.loc["增量检验月均收益差(%)", "最大值"] == pytest.approx(0.10)
+    assert (r.loc["五分组高减低月均收益(%)", "最大值"], r.loc["五分组高减低月均收益(%)", "最大值出自"]) == (pytest.approx(0.9), "B，x")
+    assert (r.loc["五分组高减低的NW_t值", "最小值"], r.loc["五分组高减低的NW_t值", "最小值出自"]) == (pytest.approx(0.4), "A，y；B，y")
+    # 卖不出的持仓：只看合计行，2022年那行的9不能进入范围
+    assert (r.loc["卖不出权重月均(%)", "最小值"], r.loc["卖不出权重月均(%)", "最大值"]) == (pytest.approx(0.05), pytest.approx(0.30))
+    assert (r.loc["卖不出权重单月最高(%)", "最小值"], r.loc["卖不出权重单月最高(%)", "最大值"]) == (pytest.approx(0.5), pytest.approx(3.0))
+    assert r.loc["卖不出权重单月最高(%)", "最大值出自"] == "B，y"
+    assert (r.loc["卖不出占应卖权重(%)", "最小值"], r.loc["卖不出占应卖权重(%)", "最大值"]) == (pytest.approx(0.1), pytest.approx(0.6))
+    assert r.loc["卖不出占应卖权重(%)", "最小值出自"] == "B，x"
+
+
+def test_ranges_table_formats_values_with_each_items_decimals():
+    from backtest import ranges_table, summary_ranges
+
+    t = ranges_table(summary_ranges(*range_inputs())).set_index("指标")
+    assert list(t.columns) == ["最小值", "最小值出自", "最大值", "最大值出自"]
+    assert t.loc["年化收益(%)", "最小值"] == "3.00" and t.loc["秩IC均值", "最大值"] == "0.060"
+    assert t.loc["增量检验月均收益差(%)", "最大值"] == "0.100"
+
+
+def test_summary_ranges_raise_instead_of_printing_nan_when_the_total_rows_are_missing():
+    from backtest import summary_ranges
+
+    metrics, ic, incremental, quintiles, stuck = range_inputs()
+    with pytest.raises(ValueError, match="卖不出权重月均"):
+        summary_ranges(metrics, ic, incremental, quintiles, stuck[stuck["年份"] != "合计"])
+    ic.loc[0, "NW_t值"] = float("nan")
+    with pytest.raises(ValueError, match="NW_t值"):
+        summary_ranges(metrics, ic, incremental, quintiles, stuck)
+
+
+def test_summary_ranges_skip_items_whose_tables_are_not_given():
+    from backtest import summary_ranges
+
+    metrics, ic, incremental, quintiles, stuck = range_inputs()
+    r = summary_ranges(metrics, incremental=incremental).set_index("指标")
+    # 只有绩效、换手率和增量检验三类项，次序与全部给出时一致
+    assert list(r.index) == ["年化收益(%)", "年化超额收益(%)", "信息比率", "夏普比率", "最大回撤(%)",
+                             "月均单边换手率(%)，A", "月均单边换手率(%)，B", "增量检验的NW_t值", "增量检验月均收益差(%)"]
+    full = summary_ranges(metrics, ic, incremental, quintiles, stuck).set_index("指标")
+    assert r.loc["增量检验的NW_t值", "最大值"] == full.loc["增量检验的NW_t值", "最大值"] == pytest.approx(1.2)
+    assert list(full.index).index("秩IC均值") == 7 and list(full.index)[-3:] == [
+        "卖不出权重月均(%)", "卖不出权重单月最高(%)", "卖不出占应卖权重(%)"]

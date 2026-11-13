@@ -187,3 +187,81 @@ def performance(port: pd.DataFrame, bench: pd.Series, rf_annual: float = RF_ANNU
         "信息比率": float(excess.mean() / excess.std() * np.sqrt(12)),
         "月均单边换手率": float(port["turnover"].mean()),
     }
+
+
+# 数字范围：(指标, 取自哪张表, 列名, 换成显示单位的倍数, 显示位数)。
+# metrics、incremental里的收益是小数，乘100后以百分比显示；quintiles、stuck里已经是百分比。
+RANGE_ITEMS = [
+    ("年化收益(%)", "metrics", "年化收益", 100, 2),
+    ("年化超额收益(%)", "metrics", "年化超额收益", 100, 2),
+    ("信息比率", "metrics", "信息比率", 1, 2),
+    ("夏普比率", "metrics", "夏普比率", 1, 2),
+    ("最大回撤(%)", "metrics", "最大回撤", 100, 2),
+    ("秩IC均值", "ic", "IC均值", 1, 3),
+    ("秩IC的NW_t值", "ic", "NW_t值", 1, 2),
+    ("增量检验的NW_t值", "incremental", "NW_t值", 1, 2),
+    ("增量检验月均收益差(%)", "incremental", "月均收益差", 100, 3),
+    ("五分组高减低月均收益(%)", "quintiles", "高减低(%)", 1, 2),
+    ("五分组高减低的NW_t值", "quintiles", "高减低NW_t值", 1, 2),
+    ("卖不出权重月均(%)", "stuck", "卖不出权重月均(%)", 1, 2),
+    ("卖不出权重单月最高(%)", "stuck", "卖不出权重单月最高(%)", 1, 2),
+    ("卖不出占应卖权重(%)", "stuck", "卖不出占应卖权重(%)", 1, 2),
+]
+
+
+def value_range(table: pd.DataFrame, column: str, keys: list[str], scale: float = 1.0) -> dict:
+    """一列数值的最小值、最大值，以及取到它们的组合（keys各列的取值用“，”连接）。
+
+    多个组合同时取到最小值或最大值时都列出，用“；”隔开。数值已乘scale。表为空或有缺失值时报错，
+    不输出nan（例如stuck里没有年份为“合计”的行）。
+    """
+    values = table[column].astype(float) * scale
+    if values.empty or values.isna().any():
+        raise ValueError(f"{column}没有数据或含缺失值，算不出范围（表有{len(table)}行）")
+    out = {}
+    for name, extreme in [("最小值", values.min()), ("最大值", values.max())]:
+        rows = table[values == extreme]
+        out[name] = float(extreme)
+        out[f"{name}出自"] = "；".join("，".join(str(v) for v in r) for r in rows[keys].itertuples(index=False))
+    return out
+
+
+def summary_ranges(metrics: pd.DataFrame, ic: pd.DataFrame | None = None, incremental: pd.DataFrame | None = None,
+                   quintiles: pd.DataFrame | None = None, stuck: pd.DataFrame | None = None) -> pd.DataFrame:
+    """从已有结果表算出主要数字的范围，交接文档和论文直接取这里的数。
+
+    参数就是run_backtest.py里write_summary用到的几张表：metrics（performance的输出，加模型、信息集），
+    ic（模型、信息集、ic_summary的输出），incremental（模型、比较、paired_difference的输出），
+    quintiles（quintile_table的输出）和stuck（unsellable_table的输出，只取年份为“合计”的行）。
+    没有传入的表对应的项不报告，例如成本加倍只重算绩效和增量检验。
+    每项一行：最小值、最大值和取到它们的组合；月均单边换手率按模型分开，在各信息集之间取范围。
+    """
+    tables = {"metrics": (metrics, ["模型", "信息集"])}
+    for name, table, keys in [("ic", ic, ["模型", "信息集"]), ("incremental", incremental, ["模型", "比较"]),
+                              ("quintiles", quintiles, ["模型", "信息集"]),
+                              ("stuck", None if stuck is None else stuck[stuck["年份"] == "合计"], ["模型", "信息集"])]:
+        if table is not None:
+            tables[name] = (table, keys)
+
+    def item_rows(source):
+        for label, src, column, scale, digits in RANGE_ITEMS:
+            if src == source and src in tables:
+                table, keys = tables[src]
+                yield {"指标": label, **value_range(table, column, keys, scale), "位数": digits}
+
+    rows = list(item_rows("metrics"))
+    for model in metrics["模型"].unique():
+        part = metrics[metrics["模型"] == model]
+        rows.append({"指标": f"月均单边换手率(%)，{model}", **value_range(part, "月均单边换手率", ["信息集"], 100),
+                     "位数": 2})
+    for source in ["ic", "incremental", "quintiles", "stuck"]:
+        rows.extend(item_rows(source))
+    return pd.DataFrame(rows)
+
+
+def ranges_table(ranges: pd.DataFrame) -> pd.DataFrame:
+    """把summary_ranges的结果转成可直接写进summary.md的表：数值按各项的位数转成文字，去掉位数列。"""
+    out = ranges.drop(columns="位数").astype({"最小值": object, "最大值": object})
+    for col in ["最小值", "最大值"]:
+        out[col] = [f"{v:.{d}f}" for v, d in zip(ranges[col], ranges["位数"])]
+    return out

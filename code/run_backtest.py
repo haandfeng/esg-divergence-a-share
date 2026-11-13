@@ -19,7 +19,8 @@ from functools import partial
 import pandas as pd
 
 from backtest import (fit_equal_weight, paired_difference, performance, predict_equal_weight, rank_pct,
-                      rebalance_trades, run_portfolio, select_portfolio, unsellable, walk_forward)
+                      ranges_table, rebalance_trades, run_portfolio, select_portfolio, summary_ranges, unsellable,
+                      walk_forward)
 from common import PROCESSED, ROOT
 from dataset import available_factors, common_sample, load_months
 from factor_tests import ic_summary, monthly_ic, nw_mean_t, quintile_returns
@@ -212,6 +213,14 @@ def write_summary(metrics, directions, monthly, sample, traditional, incremental
         "换手率为单边，首月建仓计100%，期末不清仓。",
         f"- 每月持股{monthly['n_holdings'].min()}至{monthly['n_holdings'].max()}只。"
         f"持股最少的是{fewest:%Y-%m-%d}，当月共同有效样本中有{limit_up}只月末涨停、买不进。",
+        "",
+        "## 主要数字范围",
+        "",
+        f"由程序从下面各表算出，交接文档和论文直接取这里的数。每项给出{len(metrics)}个模型和信息集的组合"
+        f"（增量检验为{len(incremental)}个比较）中的最小值和最大值，以及取到它们的组合；"
+        f"换手率按模型分开，只在该模型的{metrics['信息集'].nunique()}个信息集之间取范围；卖不出的持仓取全期合计。",
+        "",
+        to_markdown(ranges_table(summary_ranges(metrics, ic, incremental, quintiles, stuck))),
         "",
         "## 扣费后绩效",
         "",
