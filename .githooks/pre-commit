@@ -1,11 +1,29 @@
 #!/bin/sh
-# 提交前运行全部测试，任何一项不通过就拒绝提交。测试里包括检查BaoStock查询写法的一条：
-# code/下除common.py以外，不能直接调用bs.query_*，调用bs_query_retry时要传入check。
-# 测试针对的是工作区里的文件，不只是暂存区。
+# 提交前做两项检查，任何一项不通过就拒绝提交。
+#
+# 1. 提交方式。多个会话共用这个目录和同一个暂存区，裸的git commit（包括-a）会把别人暂存的文件
+#    一起提交。只接受带路径的提交：git commit -m "..." -- <路径>，这时git只提交列出的路径，
+#    并把GIT_INDEX_FILE指向临时的next-index文件。新文件要先git add，再用同样的写法提交。
+#    手动提交确实要带上暂存区全部内容时，设ALLOW_BARE_COMMIT=1放行。
+# 2. 测试。运行全部测试，其中一条检查BaoStock查询写法：code/下除common.py以外，不能直接调用
+#    bs.query_*，调用bs_query_retry时要传入check。测试针对的是工作区里的文件，不只是暂存区。
 #
 # 启用：在仓库里运行一次 git config core.hooksPath .githooks
 # 这个设置存在仓库的.git/config里，同一仓库的worktree共用；新克隆的仓库要再运行一次。
 cd "$(git rev-parse --show-toplevel)" || exit 1
+
+case "$GIT_INDEX_FILE" in
+    next-index-*.lock | */next-index-*.lock) ;;
+    *)
+        if [ "$ALLOW_BARE_COMMIT" != "1" ]; then
+            echo "已拒绝提交：这是裸的git commit，会把共用暂存区里别的会话的文件一起提交。" >&2
+            echo "改用：git commit -m \"说明\" -- <你改过的文件路径>（新文件先git add）。" >&2
+            echo "手动提交全部暂存内容：ALLOW_BARE_COMMIT=1 git commit ..." >&2
+            exit 1
+        fi
+        ;;
+esac
+
 if ! uv run pytest -q; then
     echo "测试没有通过，已拒绝提交。改好后再提交。" >&2
     exit 1
