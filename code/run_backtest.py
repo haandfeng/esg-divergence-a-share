@@ -8,8 +8,7 @@
 - 剔除月末涨停后买入预测得分前20%，等权持有一个月；卖出按收盘价；单边0.15%加卖出印花税。
 - 辅助结果：信息集之间月度扣费后收益差的Newey-West检验，样本外秩IC，五分组检验，
   以及调仓日停牌或跌停、实际卖不出的持仓。
-当前面板还没有成长和杠杆因子（季度财报未下完），传统因子按dataset.available_factors取，
-补齐财报后要重跑。这一步只为跑通流程、检查时点对齐，结果不作结论。
+传统因子按dataset.available_factors取（缺失率不超过30%的因子），列在summary.md里。
 
 输出：results/backtest/下的CSV和summary.md。每种模型一组CSV，文件名以ew_、ridge_、xgb_开头；
 tuning.csv是两种模型在验证期的全部网格结果。
@@ -196,8 +195,8 @@ def write_summary(metrics, directions, monthly, sample, traditional, incremental
     lines = [
         "# 样本外回测：等权打分、Ridge和XGBoost",
         "",
-        "按ADR 0003跑通三种模型的样本外流程。当前面板还没有成长和杠杆因子，结果不作结论，"
-        "季度财报补齐后要重跑（任务10、11）。",
+        "按ADR 0003跑一次三种模型、三类信息集的样本外对照。网格、种子和成本参数在看到样本外结果前已写进代码，"
+        "不为显著而调整。样本外月数有限，结果按预测关联解读，不作因果表述。",
         "",
         f"- 样本：主口径共同有效样本，样本外期{FIRST_TEST}至{LAST_TEST}，共{per_month.size}个月，"
         f"每月{per_month.min()}至{per_month.max()}只股票。",

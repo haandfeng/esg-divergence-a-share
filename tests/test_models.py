@@ -50,3 +50,13 @@ def test_tune_trains_only_on_months_with_realized_labels_and_picks_highest_ic():
     # 训练段为2020-01至2021-06，去掉缺标签的2020-03；6月的标签在7月末验证时已经实现
     assert seen[0][0] == pd.Timestamp("2020-01-31") and seen[0][-1] == pd.Timestamp("2021-06-30")
     assert len(seen[0]) == 17 and seen[0] == seen[1]
+
+
+def test_tune_fits_on_the_rank_target_but_scores_against_next_month_return():
+    # 因子a与ret_next同序，但训练目标ret_rank与它反序：Ridge按目标训练，得分与a反向，
+    # 对ret_next的验证期秩IC为−1；若误用ret_next训练，或误用目标打分，结果都会是+1
+    months = pd.date_range("2020-01-31", periods=24, freq="ME")
+    df = pd.DataFrame([{"month_end": m, "code": f"s{i}", "ret_next": i / 100, LABEL: 1 - i / 30, "a": i / 30}
+                       for m in months for i in range(30)])
+    _, table = tune(df, ["a"], fit_ridge, predict, [{"alpha": 0.1}])
+    assert table["验证期平均秩IC"].tolist() == pytest.approx([-1.0])

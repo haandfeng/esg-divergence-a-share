@@ -171,6 +171,18 @@ def test_paired_difference_needs_the_same_months():
     b = pd.Series([0.02, 0.01, 0.01, 0.01], index=m)
     out = paired_difference(a, b)
     assert out["月数"] == 4 and out["月均收益差"] == pytest.approx(0.02)   # 差为0.01、0.03、−0.01、0.05
-    assert out["NW_t值"] > 0
+    # 手算：去均值后e = −0.01、0.01、−0.03、0.03；自协方差γ0=5e-4、γ1=−3.25e-4、γ2=1.5e-4、γ3=−7.5e-5；
+    # Bartlett权重0.75、0.5、0.25，长期方差 = γ0 + 2(0.75γ1 + 0.5γ2 + 0.25γ3) = 1.25e-4，
+    # 均值的方差 = 1.25e-4 / 4，t = 0.02 / √(3.125e-5) = 8/√5
+    assert out["NW_t值"] == pytest.approx(8 / 5 ** 0.5)
     with pytest.raises(ValueError, match="月份"):
         paired_difference(a, b.iloc[1:])
+
+
+def test_rank_pct_ranks_within_each_month_only():
+    from backtest import rank_pct
+
+    # 两个月的数值尺度完全不同，排名百分位只在各自月份内计算：3只股票的名次除以3
+    df = pd.DataFrame({"month_end": pd.to_datetime(["2022-01-28"] * 3 + ["2022-02-28"] * 3),
+                       "a": [10, 30, 20, 1000, 1, 5]})
+    assert rank_pct(df, ["a"])["a"].tolist() == pytest.approx([1 / 3, 1.0, 2 / 3, 1.0, 1 / 3, 2 / 3])
