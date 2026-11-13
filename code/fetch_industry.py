@@ -9,7 +9,7 @@ BaoStock可以按日期查询当时的行业分类，所以每个调仓日都能
 import baostock as bs
 import pandas as pd
 
-from common import RAW, baostock_session, bs_query_retry
+from common import RAW, baostock_session, bs_query_retry, progress_tag
 
 # 2017年末全市场约3500只股票，少于这个数说明数据不全
 MIN_STOCKS = 3000
@@ -34,7 +34,7 @@ def main():
                 continue
             df = bs_query_retry(bs.query_stock_industry, date=day, check=check_industry)
             df.to_csv(out, index=False, encoding="utf-8-sig")
-            print(day, len(df), "只，分类更新日", df["updateDate"].iloc[0], flush=True)
+            print(day, len(df), "只，分类更新日", df["updateDate"].iloc[0], progress_tag(), flush=True)
 
 
 if __name__ == "__main__":

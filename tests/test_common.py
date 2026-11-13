@@ -72,7 +72,7 @@ def test_blacklist_stops_immediately_without_retrying(monkeypatch):
         calls.append("query")
         return Blacklisted()
 
-    with pytest.raises(common.BaoStockBlacklisted):
+    with pytest.raises(common.BaoStockBlacklisted, match=r"累计\d+次查询"):     # 被拦的那一刻留下时间和累计次数
         common.bs_query_retry(query, check=lambda d: None)
     assert calls == ["query"]                                   # 没有重新登录，也没有等待重试
 
@@ -87,5 +87,32 @@ def test_blacklist_during_paging_is_also_fatal():
             self.error_code, self.error_msg = "10001011", "黑名单用户，请与管理员联系"
             return False
 
-    with pytest.raises(common.BaoStockBlacklisted):
+    with pytest.raises(common.BaoStockBlacklisted, match=r"累计\d+次查询"):
         common.bs_query(Paging())
+
+
+def test_query_count_includes_retries_and_progress_tag_shows_it(monkeypatch):
+    import re
+
+    import common
+
+    class Empty:
+        error_code, error_msg, fields = "0", "success", ["a"]
+
+        def next(self):
+            return False
+
+    class Failing:
+        error_code, error_msg = "10002007", "网络接收错误。"
+
+    monkeypatch.setattr(common.time, "sleep", lambda s: None)
+    monkeypatch.setattr(common.bs, "logout", lambda: None)
+    monkeypatch.setattr(common.bs, "login", lambda: None)
+    start = common.QUERY_COUNT
+    answers = iter([Failing(), Empty(), Empty()])                       # 第1次失败后重试成功，再来一次查询
+
+    common.bs_query_retry(lambda: next(answers), check=lambda d: None)
+    common.bs_query_retry(lambda: next(answers), check=lambda d: None)
+
+    assert common.QUERY_COUNT - start == 3                              # 两次成功的查询加一次失败的重试
+    assert re.fullmatch(rf"\[\d\d-\d\d \d\d:\d\d:\d\d 累计{common.QUERY_COUNT}次查询\]", common.progress_tag())

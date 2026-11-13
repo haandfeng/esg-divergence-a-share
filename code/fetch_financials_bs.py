@@ -20,7 +20,7 @@ import time
 import baostock as bs
 import pandas as pd
 
-from common import RAW, baostock_session, bs_query_retry
+from common import RAW, baostock_session, bs_query_retry, progress_tag
 
 TABLES = {"profit": bs.query_profit_data, "balance": bs.query_balance_data}
 FIRST_PERIOD = pd.Timestamp("2016-03-31")
@@ -64,7 +64,7 @@ def main():
                                          check=lambda d, p=p: check_period(d, code, p))
                           for p in periods]
                 pd.concat(frames, ignore_index=True).to_parquet(outs[table], index=False)
-            print(f"{i}/{len(spans)} {code} {len(periods)}个报告期", flush=True)
+            print(f"{i}/{len(spans)} {code} {len(periods)}个报告期 {progress_tag()}", flush=True)
             time.sleep(STOCK_PAUSE)
 
 

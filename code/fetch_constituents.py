@@ -14,7 +14,7 @@ BaoStock的名单更新日与中证指数公司的正式调整日可能相差几
 import baostock as bs
 import pandas as pd
 
-from common import RAW, baostock_session, bs_query_retry
+from common import RAW, baostock_session, bs_query_retry, progress_tag
 
 # 从2017年12月末开始，覆盖2018年1月的第一次调仓
 FIRST_DAY = "2017-12-01"
@@ -62,7 +62,7 @@ def main():
                 df.insert(1, "index_name", index_name)
                 frames.append(df)
                 sizes.append(len(df))
-            print(day, "沪深300", sizes[0], "中证500", sizes[1], flush=True)
+            print(day, "沪深300", sizes[0], "中证500", sizes[1], progress_tag(), flush=True)
     result = pd.concat(frames, ignore_index=True)
     result.to_csv(out, index=False, encoding="utf-8-sig")
     print(f"共{len(days)}个月末，{result['code'].nunique()}只不同股票，已写入{out}")

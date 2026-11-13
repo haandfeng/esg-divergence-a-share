@@ -24,7 +24,7 @@ import shutil
 import baostock as bs
 import pandas as pd
 
-from common import END_DATE, RAW, START_DATE, baostock_session, bs_query_retry
+from common import END_DATE, RAW, START_DATE, baostock_session, bs_query_retry, progress_tag
 
 FIELDS = ("date,code,open,high,low,close,preclose,volume,amount,turn,"
           "tradestatus,pctChg,peTTM,pbMRQ,psTTM,pcfNcfTTM,isST")
@@ -106,7 +106,7 @@ def main():
                                 frequency="d", adjustflag="3",
                                 check=lambda d: check_daily(d, code, out_date, last_day))
             df.to_parquet(out, index=False)
-            print(f"{i}/{len(codes)} {code} {len(df)}行", flush=True)
+            print(f"{i}/{len(codes)} {code} {len(df)}行 {progress_tag()}", flush=True)
 
 
 if __name__ == "__main__":

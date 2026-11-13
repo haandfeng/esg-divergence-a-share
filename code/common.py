@@ -3,6 +3,7 @@ import contextlib
 import signal
 import socket
 import time
+from datetime import datetime
 from pathlib import Path
 
 import baostock as bs
@@ -13,6 +14,16 @@ socket.setdefaulttimeout(60)
 # 服务器断开连接后，BaoStock读数据的循环每次读到空内容却不退出，上面的超时管不到，
 # 所以每次查询另设一个总时限，到时由闹钟信号打断。只能在主线程里使用
 QUERY_TIME_LIMIT = 120
+
+
+# 本进程累计发出的BaoStock查询次数，重试也算，登录不算；进程重启后从0开始。BaoStock会在请求过多时拉黑用户，
+# 日志里带上时间和这个次数，被拦下时才能查出触发时的总量和速率
+QUERY_COUNT = 0
+
+
+def progress_tag() -> str:
+    """日志行末尾的标记：当前时间和本进程累计的查询次数，例如[11-13 20:30:05 累计1234次查询]。"""
+    return f"[{datetime.now():%m-%d %H:%M:%S} 累计{QUERY_COUNT}次查询]"
 
 
 class QueryTimeout(BaseException):
@@ -75,14 +86,14 @@ def bs_query(rs) -> pd.DataFrame:
     调用方还要用check参数校验数据本身，见bs_query_retry。
     """
     if rs.error_code == BLACKLIST_CODE:
-        raise BaoStockBlacklisted(f"查询失败：{rs.error_code} {rs.error_msg}")
+        raise BaoStockBlacklisted(f"查询失败：{rs.error_code} {rs.error_msg} {progress_tag()}")
     if rs.error_code != "0":
         raise BaoStockError(f"查询失败：{rs.error_code} {rs.error_msg}")
     rows = []
     while rs.next():
         rows.append(rs.get_row_data())
     if rs.error_code == BLACKLIST_CODE:
-        raise BaoStockBlacklisted(f"翻页失败：{rs.error_code} {rs.error_msg}")
+        raise BaoStockBlacklisted(f"翻页失败：{rs.error_code} {rs.error_msg} {progress_tag()}")
     if rs.error_code != "0":
         raise BaoStockError(f"翻页失败：{rs.error_code} {rs.error_msg}")
     return pd.DataFrame(rows, columns=rs.fields)
@@ -100,6 +111,8 @@ def bs_query_retry(query, *args, check=None, tries: int = 6, **kwargs) -> pd.Dat
         # 导入时注册会让在子线程里导入factors等计算模块的代码直接报错
         signal.signal(signal.SIGALRM, _on_alarm)
         signal.alarm(QUERY_TIME_LIMIT)
+        global QUERY_COUNT
+        QUERY_COUNT += 1
         try:
             df = bs_query(query(*args, **kwargs))
             problem = check(df) if check else None
@@ -113,7 +126,7 @@ def bs_query_retry(query, *args, check=None, tries: int = 6, **kwargs) -> pd.Dat
         finally:
             signal.alarm(0)
         wait = 5 * 2 ** (attempt - 1)
-        print(f"第{attempt}次查询失败：{reason}，{wait}秒后重新登录重试", flush=True)
+        print(f"第{attempt}次查询失败：{reason}，{wait}秒后重新登录重试 {progress_tag()}", flush=True)
         try:
             bs.logout()
         except OSError:
