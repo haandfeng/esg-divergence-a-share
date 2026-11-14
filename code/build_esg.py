@@ -9,10 +9,13 @@
 以及data/processed/monthly_panel.parquet里的研究样本。
 输出：data/processed/esg_monthly.parquet
 运行：uv run python code/build_esg.py（先运行build_panel.py）
+只想看已有结果的汇总、不重建：uv run python code/build_esg.py --summary-only
 """
+import argparse
+
 import pandas as pd
 
-from common import PROCESSED, RAW
+from common import PROCESSED, RAW, write_parquet
 from esg import AGENCY_NAMES, MAIN_AGENCIES, ROBUST_AGENCIES, divergence, load_ratings
 
 DATA_DIR = RAW / "mendeley_krnfm86389" / "Replication_Package" / "Data"
@@ -20,6 +23,13 @@ SPECS = {"": (MAIN_AGENCIES, 1), "_4": (ROBUST_AGENCIES, 1), "_may": (MAIN_AGENC
 
 
 def main():
+    parser = argparse.ArgumentParser(description="生成月度ESG指标")
+    parser.add_argument("--summary-only", action="store_true", help="只打印已有esg_monthly.parquet的汇总，不重建")
+    args = parser.parse_args()
+    if args.summary_only:
+        summarize(pd.read_parquet(PROCESSED / "esg_monthly.parquet"))
+        return
+
     ratings = load_ratings(DATA_DIR)
     panel = pd.read_parquet(PROCESSED / "monthly_panel.parquet", columns=["month_end", "code", "sample"])
     keys = panel.loc[panel["sample"], ["month_end", "code"]]
@@ -36,13 +46,13 @@ def main():
         out[f"ok{suffix}"] = out[f"esg_div{suffix}"].notna()
 
     path = PROCESSED / "esg_monthly.parquet"
-    out.to_parquet(path, index=False)
+    write_parquet(out, path, index=False)
     summarize(out)
     print(f"已写入{path}")
 
 
 def summarize(out: pd.DataFrame):
-    """按年份打印共同有效样本的规模、分歧的分布，以及各机构评级之间的秩相关。"""
+    """按年份打印评级齐全的研究样本的规模、分歧的分布，以及各机构评级之间的秩相关。"""
     out = out.assign(year=out["month_end"].dt.year)
     by_year = pd.DataFrame({
         "研究样本行数": out.groupby("year").size(),

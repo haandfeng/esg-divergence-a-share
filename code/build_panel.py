@@ -21,7 +21,7 @@ import argparse
 import pandas as pd
 
 from check_data import run_checks
-from common import PROCESSED, RAW, to_ns
+from common import PROCESSED, RAW, to_ns, write_parquet
 from factors import load_reports, month_end_calendar, parse_industry, report_asof, stock_monthly
 from universe import fix_stale_constituents, review_effective_dates
 
@@ -114,10 +114,10 @@ def main():
     panel["can_buy"] = panel["sample"] & ~panel["limit_up"]
 
     out = PROCESSED / "monthly_panel.parquet"
-    panel.to_parquet(out, index=False)
+    write_parquet(panel, out, index=False)
     bench = benchmark_monthly(calendar)
     bench = bench[bench["month_end"].isin(cons["month_end"])]
-    bench.to_parquet(PROCESSED / "benchmark_monthly.parquet", index=False)
+    write_parquet(bench, PROCESSED / "benchmark_monthly.parquet", index=False)
 
     summarize(panel, bench)
     print(f"已写入{out}")

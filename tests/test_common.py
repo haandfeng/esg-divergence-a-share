@@ -116,3 +116,53 @@ def test_query_count_includes_retries_and_progress_tag_shows_it(monkeypatch):
 
     assert common.QUERY_COUNT - start == 3                              # 两次成功的查询加一次失败的重试
     assert re.fullmatch(rf"\[\d\d-\d\d \d\d:\d\d:\d\d 累计{common.QUERY_COUNT}次查询\]", common.progress_tag())
+
+
+def test_write_parquet_replaces_file_and_leaves_no_temp(tmp_path):
+    from common import write_parquet
+
+    path = tmp_path / "x.parquet"
+    write_parquet(pd.DataFrame({"a": [1, 2]}), path, index=False)
+    write_parquet(pd.DataFrame({"a": [3, 4, 5]}), path, index=False)
+    assert pd.read_parquet(path)["a"].tolist() == [3, 4, 5]
+    assert [p.name for p in tmp_path.iterdir()] == ["x.parquet"]
+
+
+def test_write_parquet_failure_keeps_old_file(tmp_path, monkeypatch):
+    """写到一半出错：旧文件仍然完整可读，临时文件被删除。直接覆盖目标文件的实现会在这里留下半截文件。"""
+    from common import write_parquet
+
+    path = tmp_path / "x.parquet"
+    write_parquet(pd.DataFrame({"a": [1, 2]}), path, index=False)
+
+    def broken_to_parquet(self, target, **kwargs):
+        with open(target, "wb") as f:
+            f.write(b"half")
+        raise OSError("磁盘写满")
+
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", broken_to_parquet)
+    with pytest.raises(OSError):
+        write_parquet(pd.DataFrame({"a": [9]}), path, index=False)
+    monkeypatch.undo()
+    assert pd.read_parquet(path)["a"].tolist() == [1, 2]
+    assert [p.name for p in tmp_path.iterdir()] == ["x.parquet"]
+
+
+def test_write_parquet_temp_name_differs_between_processes(tmp_path, monkeypatch):
+    """不同进程写同一个目标文件，临时文件名要不同。固定用“目标名.tmp”的实现会在这里失败。"""
+    from pathlib import Path
+
+    import common
+
+    seen = []
+    real = pd.DataFrame.to_parquet
+
+    def spy(self, target, **kwargs):
+        seen.append(Path(target).name)
+        return real(self, target, **kwargs)
+
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", spy)
+    for pid in (111, 222):
+        monkeypatch.setattr(common.os, "getpid", lambda pid=pid: pid)
+        common.write_parquet(pd.DataFrame({"a": [1]}), tmp_path / "x.parquet", index=False)
+    assert seen == ["x.parquet.111.tmp", "x.parquet.222.tmp"]

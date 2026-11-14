@@ -1,5 +1,6 @@
 """各脚本共用的路径、取数区间和BaoStock工具函数。"""
 import contextlib
+import os
 import signal
 import socket
 import time
@@ -52,6 +53,22 @@ def to_ns(values):
     if isinstance(values, pd.Series):
         return pd.to_datetime(values).astype("datetime64[ns]")
     return pd.DatetimeIndex(pd.to_datetime(values)).astype("datetime64[ns]")
+
+
+def write_parquet(df: pd.DataFrame, path, **kwargs) -> None:
+    """先写临时文件，写完再改名为目标文件。
+
+    多个会话共用data/processed/，直接覆盖时，并行的读取方可能读到写了一半的文件；先写临时文件再改名，
+    读取方读到的要么是旧文件，要么是完整的新文件。写入出错时临时文件被删除，旧文件保持原样。
+    临时文件名带进程号，两个进程同时写同一个目标文件时不会共用临时文件，后改名的一方生效。
+    """
+    path = Path(path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        df.to_parquet(tmp, **kwargs)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 @contextlib.contextmanager

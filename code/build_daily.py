@@ -10,7 +10,7 @@ BaoStock返回的字段都是字符串，停牌日的换手率是空字符串。
 """
 import pandas as pd
 
-from common import PROCESSED, RAW, to_ns
+from common import PROCESSED, RAW, to_ns, write_parquet
 
 NUMERIC = ["open", "high", "low", "close", "preclose", "volume", "amount", "turn",
            "pctChg", "peTTM", "pbMRQ", "psTTM", "pcfNcfTTM", "tradestatus", "isST"]
@@ -48,7 +48,7 @@ def main():
 
     out = PROCESSED / "daily.parquet"
     out.parent.mkdir(parents=True, exist_ok=True)
-    daily.to_parquet(out, index=False)
+    write_parquet(daily, out, index=False)
     print(f"已写入{out}")
 
 
