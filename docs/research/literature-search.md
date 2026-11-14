@@ -237,3 +237,8 @@ Shang等（2025）不是这几次检索直接得到的，而是在Octaviano与Se
 3. 提交前重新检索一次。OpenAlex上评级分歧的论文已有580条，且2025至2026年增长很快，开题时的判断到定稿时可能过时。
 4. 第三节A组和B组中只读了摘要或只有题录的论文，写入正文前要读全文。
 5. 本文件只给建议，稿子本身没有改。作者采纳后，要同步改开题报告工作稿、学校模板版、文献综述、PPT和逐字稿。学校模板版直接改原.docx，不要用Markdown重新生成。
+
+## 第3章引用核对（2026-11-14）
+
+1. 数据集ESG Rating Disagreement and Bank Loans（DOI 10.17632/krnfm86389.1）。来源：https://data.mendeley.com/datasets/krnfm86389/1 。页面署名Wenzhuo Guo和Yongzhi Du，2026年5月18日发布，CC BY 4.0，称为复制数据包，未列出关联论文。Crossref检索（api.crossref.org/works，按题目和作者）未找到两位作者以该题目发表的论文，只找到Guo与Du的R&D与避税预印本，主题不同。结论：所属论文无法确认，第3章保留【待补】。
+2. 分歧度量文献。核对到摘要的有Gibson Brandon等（2021，七家机构，标普500，OpenAlex摘要与T&F记录）、Christensen等（2022，OpenAlex摘要，发表于TAR）和Berg等（2022，摘要写明按六家机构的相关系数和方差分解）；Avramov等（2022）只核对到Crossref题录，即作者、卷期和页码。摘要均未写明分歧的具体算式。全文来源均未能打开：T&F返回403，AAA页面和SSRN被拦截或403，Harvard DASH返回429，OUP的PDF无法解析，ECGI页面只有摘要。因此没有任何一篇核实了“对标准化评分或排名取标准差”，第3章保留【待补引用】，待读全文后补写。Berg等（2022）以相关系数为主，不宜作标准差度量的出处。
