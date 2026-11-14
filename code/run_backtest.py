@@ -73,24 +73,31 @@ def trade_status(keys: pd.DataFrame, calendar: pd.DatetimeIndex) -> pd.DataFrame
     return keys[["month_end", "code"]].drop_duplicates().merge(status, on=["month_end", "code"], how="left")
 
 
-def main():
-    df = load_months()
-    traditional = available_factors(df[df["ok"]])
+def run_comparison(df: pd.DataFrame, traditional: list[str], bench: pd.Series, chosen: dict | None = None) -> dict:
+    """一个评级口径下三种模型、三类信息集的样本外对照，从共同有效样本到每个组合的评价。
+
+    df：load_months的月度面板，评级变量放在esg_level、esg_div、ok三列（稳健性检验换口径时先把这三列换掉）。
+    chosen：{(模型, 信息集): 超参数}。为None时在验证期调参（models.tune）；给定时直接沿用，不调参。
+    返回sample（共同有效样本）、results（每个模型和信息集的evaluate结果）、directions（等权打分各次重训的因子方向）、
+    coefs（Ridge各次重训的系数）、tuning（调参时才有，否则为None）和picked（实际用到的超参数）。
+    """
     features_all = traditional + ["esg_level", "esg_div"]
     sample = common_sample(df, features_all)
     ranked = sample.copy()
     ranked[features_all] = rank_pct(sample, features_all)
     ranked[LABEL] = rank_pct(sample, ["ret_next"])["ret_next"]
-    bench = pd.read_parquet(PROCESSED / "benchmark_monthly.parquet").set_index("month_end")["bench_ret_next"]
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    results, directions, coefs, tuning = {}, [], [], []
+    results, directions, coefs, tuning, picked = {}, [], [], [], {}
     for name, extra in INFO_SETS.items():
         features = traditional + extra
         specs = {"等权打分": (fit_equal_weight, predict_equal_weight)}
         for model, (fit, grid) in TUNED.items():
-            best, table = tune(ranked, features, fit, predict, grid)
-            tuning.append(table.assign(选中=[g == best for g in grid]).assign(模型=model, 信息集=name))
+            if chosen is None:
+                best, table = tune(ranked, features, fit, predict, grid)
+                tuning.append(table.assign(选中=[g == best for g in grid]).assign(模型=model, 信息集=name))
+            else:
+                best = chosen[model, name]
+            picked[model, name] = best
             specs[model] = (partial(fit, **best), predict)
         for model, (fit, pred) in specs.items():
             print(f"{model}，{name}")
@@ -105,7 +112,31 @@ def main():
                     m = w.model["models"][0]
                     coefs.append({**info, "截距": m.intercept_,
                                   **{NAMES[f]: c for f, c in zip(w.model["features"], m.coef_)}})
+    if tuning:
+        tuning = pd.concat(tuning, ignore_index=True)
+        tuning = tuning[["模型", "信息集"] + [c for c in tuning.columns if c not in ("模型", "信息集")]]
+    return {"sample": sample, "results": results, "directions": pd.DataFrame(directions),
+            "coefs": pd.DataFrame(coefs), "tuning": tuning if len(tuning) else None, "picked": picked}
 
+
+def performance_table(ports: dict, bench: pd.Series) -> pd.DataFrame:
+    """每个（模型，信息集）的组合月度收益算出扣费后绩效，ports为{(模型, 信息集): run_portfolio的输出}。"""
+    return pd.DataFrame([{"模型": m, "信息集": n, **performance(p, bench)} for (m, n), p in ports.items()])
+
+
+def incremental_table(ports: dict) -> pd.DataFrame:
+    """每种模型的两次增量检验：后一个信息集的月度扣费后收益减前一个，Newey-West检验。"""
+    nets = {k: p.set_index("month_end")["net"] for k, p in ports.items()}
+    return pd.DataFrame([{"模型": m, "比较": f"{a}减{b}", **paired_difference(nets[m, a], nets[m, b])}
+                         for m in MODELS for a, b in COMPARISONS])
+
+
+def result_tables(results: dict, bench: pd.Series) -> dict:
+    """把run_comparison的结果整理成各张表。
+
+    metrics、monthly、holdings、incremental、ic（逐月秩IC）、quintiles（逐月五组收益）、unsellable（逐月卖不出的持仓）
+    是写成CSV的明细；ic_summary、quintile_summary、unsellable_summary是写进summary的汇总表。
+    """
     def stack(key):
         return pd.concat([r[key].assign(模型=m, 信息集=n) for (m, n), r in results.items()], ignore_index=True)
 
@@ -114,9 +145,6 @@ def main():
                           for (m, n), r in results.items()], ignore_index=True)
 
     metrics = pd.DataFrame([{"模型": m, "信息集": n, **r["metrics"]} for (m, n), r in results.items()])
-    nets = {k: r["port"].set_index("month_end")["net"] for k, r in results.items()}
-    incremental = pd.DataFrame([{"模型": m, "比较": f"{a}减{b}", **paired_difference(nets[m, a], nets[m, b])}
-                                for m in MODELS for a, b in COMPARISONS])
     ic = pd.DataFrame([{"模型": m, "信息集": n, **ic_summary(r["ic"])} for (m, n), r in results.items()])
     quintiles = pd.concat([r["quintiles"].rename_axis("month_end").reset_index().assign(模型=m, 信息集=n)
                            for (m, n), r in results.items()], ignore_index=True)
@@ -124,22 +152,31 @@ def main():
     status = trade_status(trades[trades["before"] > trades["target"]], pd.DatetimeIndex(bench.index))
     stuck = pd.concat([unsellable(r["trades"], status).assign(模型=m, 信息集=n) for (m, n), r in results.items()],
                       ignore_index=True)
-    tuning = pd.concat(tuning, ignore_index=True)
-    tuning = tuning[["模型", "信息集"] + [c for c in tuning.columns if c not in ("模型", "信息集")]]
+    return {"metrics": metrics, "monthly": stack("port"), "holdings": stack("holdings"),
+            "incremental": incremental_table({k: r["port"] for k, r in results.items()}),
+            "ic": stack_series("ic", "ic"), "quintiles": quintiles, "unsellable": stuck,
+            "ic_summary": ic, "quintile_summary": quintile_table(results),
+            "unsellable_summary": unsellable_table(stuck)}
 
-    tables = {"metrics": metrics, "monthly": stack("port"), "holdings": stack("holdings"),
-              "incremental": incremental, "ic": stack_series("ic", "ic"), "quintiles": quintiles,
-              "unsellable": stuck}
+
+def main():
+    df = load_months()
+    traditional = available_factors(df[df["ok"]])
+    bench = pd.read_parquet(PROCESSED / "benchmark_monthly.parquet").set_index("month_end")["bench_ret_next"]
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    run = run_comparison(df, traditional, bench)
+    t = result_tables(run["results"], bench)
     for model, prefix in MODELS.items():
-        for key, t in tables.items():
-            t[t["模型"] == model].drop(columns="模型").to_csv(OUT_DIR / f"{prefix}_{key}.csv", index=False)
-    pd.DataFrame(directions).to_csv(OUT_DIR / "ew_directions.csv", index=False)
-    pd.DataFrame(coefs).to_csv(OUT_DIR / "ridge_coefs.csv", index=False)
-    tuning.to_csv(OUT_DIR / "tuning.csv", index=False)
-    write_summary(metrics, pd.DataFrame(directions), tables["monthly"], sample, traditional,
-                  incremental, ic, quintile_table(results), unsellable_table(stuck), tuning)
-    print(metrics.round(4).to_string(index=False))
-    print(incremental.round(4).to_string(index=False))
+        for key in ["metrics", "monthly", "holdings", "incremental", "ic", "quintiles", "unsellable"]:
+            t[key][t[key]["模型"] == model].drop(columns="模型").to_csv(OUT_DIR / f"{prefix}_{key}.csv", index=False)
+    run["directions"].to_csv(OUT_DIR / "ew_directions.csv", index=False)
+    run["coefs"].to_csv(OUT_DIR / "ridge_coefs.csv", index=False)
+    run["tuning"].to_csv(OUT_DIR / "tuning.csv", index=False)
+    write_summary(t["metrics"], run["directions"], t["monthly"], run["sample"], traditional, t["incremental"],
+                  t["ic_summary"], t["quintile_summary"], t["unsellable_summary"], run["tuning"])
+    print(t["metrics"].round(4).to_string(index=False))
+    print(t["incremental"].round(4).to_string(index=False))
 
 
 def quintile_table(results: dict) -> pd.DataFrame:
