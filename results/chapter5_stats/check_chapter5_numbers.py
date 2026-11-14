@@ -148,7 +148,72 @@ def values() -> dict:
     put("P11D_T", inc[inc["比较"] == comp_d]["NW_t值"], 2)
     prelim_summary = (ROOT / "results" / "backtest_8factor_prelim" / "summary.md").read_text(encoding="utf-8")
     v["P8_NMIN"], v["P8_NMAX"] = re.search(r"每月(\d+)至(\d+)只股票", prelim_summary).groups()
+    v["XG_T"] = one("XGBoost", comp_d, "NW_t值", 2)
+    v.update(shap_values())
     return v
+
+
+def shap_values() -> dict:
+    """5.8节的数字，取自results/shap/。"""
+    sh = load_shap()
+    imp, yr, d, b, inter, corr, add = (sh[k] for k in ["imp", "yr", "dir", "bins", "inter", "corr", "add"])
+    v = {}
+    shap_summary = (T.SH / "summary.md").read_text(encoding="utf-8")
+    v["SH_SD"] = re.search(r"月内标准差平均为([\d.]+)", shap_summary).group(1)
+    v["SH_N"] = str(int(d.loc["合计", "样本数"]))
+    v["SH_BASE_MIN"], v["SH_BASE_MAX"] = rng(add["基准值"], 4)
+    for key, name in [("TOP", "20日换手率"), ("SIZE", "对数流通市值"), ("MOM", "12-1月动量"), ("DIV", "评级分歧"),
+                      ("LVL", "ESG评分水平")]:
+        v[f"{key}_SHAP"] = f"{imp.loc[name, '平均绝对SHAP']:.5f}"
+        v[f"{key}_PCT"] = f"{imp.loc[name, '占比(%)']:.1f}"
+        v[f"{key}_RANK"] = str(int(imp.loc[name, "排名"]))
+    v["DIV_SEED_MAX"] = f"{imp.loc['评级分歧', '种子最大']:.5f}"
+    yd = yr[yr["因子"] == "评级分歧"].set_index("重训年份")
+    yl = yr[yr["因子"] == "ESG评分水平"].set_index("重训年份")
+    v["DIV_R22"], v["DIV_P22"] = str(int(yd.loc[2022, "排名"])), f"{yd.loc[2022, '占比(%)']:.1f}"
+    v["DIV_P_MIN"], v["DIV_P_MAX"] = rng(yd.loc[2023:2025, "占比(%)"], 1)
+    for y in [2022, 2023, 2024, 2025]:
+        v[f"LVL_R{y % 100}"] = str(int(yl.loc[y, "排名"]))
+    bt = b[b["重训年份"] == "合计"].set_index("分组")["SHAP均值"]
+    v["B1"], v["B5"] = f"{bt[1]:.5f}", f"{bt[5]:.5f}"
+    v["BMID_MIN"], v["BMID_MAX"] = rng(bt.loc[2:4], 5)
+    v["B_ABSMAX"] = f"{bt.abs().max():.5f}"
+    for w in ["合计", "2022", "2023", "2024", "2025"]:
+        v[f"RC_{w}"] = f"{d.loc[w, '排名与SHAP的秩相关']:.3f}"
+    by = b.set_index(["重训年份", "分组"])["SHAP均值"]
+    v["B22_1"], v["B22_4"], v["B25_1"] = (f"{by[k]:.5f}" for k in [("2022", 1), ("2022", 4), ("2025", 1)])
+    main = imp.loc["评级分歧", "主效应平均绝对值"]
+    v["DIV_MAIN"] = f"{main:.5f}"
+    v["DIV_MAIN_PCT"] = f"{main / imp.loc['评级分歧', '平均绝对SHAP'] * 100:.0f}"
+    ranked = inter.sort_values("平均绝对交互", ascending=False).reset_index(drop=True)
+    v["N_PAIRS"] = str(len(ranked))
+    with_div = ranked[(ranked["因子A"] == "评级分歧") | (ranked["因子B"] == "评级分歧")]
+    top = with_div.iloc[0]
+    v["INT_TOP_PARTNER"] = top["因子A"] if top["因子B"] == "评级分歧" else top["因子B"]
+    v["INT_TOP"], v["INT_TOP_RANK"] = f"{top['平均绝对交互']:.5f}", str(int(with_div.index[0]) + 1)
+    v["INT_TOP_PCT"] = f"{top['平均绝对交互'] / main * 100:.0f}"
+    lv = with_div[(with_div["因子A"] == "ESG评分水平") | (with_div["因子B"] == "ESG评分水平")]
+    v["INT_LVL"], v["INT_LVL_RANK"] = f"{lv.iloc[0]['平均绝对交互']:.5f}", str(int(lv.index[0]) + 1)
+    v["INT_MAX"] = f"{ranked.iloc[0]['平均绝对交互']:.5f}"
+    c = corr["评级分歧"].drop("评级分歧")
+    v["CORR_MAX"], v["CORR_MAX_NAME"] = f"{c.abs().max():.3f}", c.abs().idxmax()
+    v["CORR_LVL"] = f"{c['ESG评分水平']:.3f}"
+    for key, (a, bb) in {"C_VT": ("20日波动率", "20日换手率"), "C_EPROE": ("盈利收益率EP", "ROE"),
+                         "C_GROW": ("营收增长", "净利润增长")}.items():
+        v[key] = f"{corr.loc[a, bb]:.2f}"
+    return v
+
+
+def load_shap() -> dict:
+    sh = T.SH
+    bins, direction = T.load_shap_direction()
+    return {"imp": pd.read_csv(sh / "importance.csv").set_index("因子"),
+            "yr": pd.read_csv(sh / "importance_by_year.csv"),
+            "dir": direction, "bins": bins,
+            "inter": pd.read_csv(sh / "interactions.csv"),
+            "corr": pd.read_csv(sh / "feature_correlations.csv", index_col=0),
+            "add": pd.read_csv(sh / "additivity.csv"),
+            "rep": pd.read_csv(sh / "reproduction.csv")}
 
 
 # 正文各句的模板。{名称}取自values()，其余是手写的数字，原样核对。
@@ -195,6 +260,27 @@ SENTENCES = [
     "八因子时，XGBoost的评分信息集减基准信息集的月均收益差为{P8_D}%，NW t值为{P8_T}，超过2，是12个比较中唯一达到这一水平的；其余5个比较的NW t值在{P8R_T_MIN}至{P8R_T_MAX}之间。",
     "加入三个因子后，同一比较的月均收益差降为{P11_D}%，t值为{P11_T}，不再显著。",
     "分歧信息集相对评分信息集的比较在两套结果下都不显著，t值在八因子时为{P8D_T_MIN}至{P8D_T_MAX}，在十一因子时为{P11D_T_MIN}至{P11D_T_MAX}。",
+    # 5.8节
+    "各窗口的基准值在{SH_BASE_MIN}至{SH_BASE_MAX}之间，接近排名百分位的中点。",
+    "4个窗口合计解释{SH_N}个股票月份，每个股票月份由它所属窗口的模型解释。",
+    "作为大小的参照，样本外各月预测得分的截面标准差平均为{SH_SD}。",
+    "20日换手率的平均绝对SHAP最大，为{TOP_SHAP}，占13个因子合计的{TOP_PCT}%；其后是对数流通市值和12-1月动量，分别占{SIZE_PCT}%和{MOM_PCT}%。",
+    "评级分歧最小，为{DIV_SHAP}，占{DIV_PCT}%，在13个因子中排最后；ESG评分水平为{LVL_SHAP}，占{LVL_PCT}%，排第{LVL_RANK}。",
+    "注：平均绝对SHAP为样本外期{SH_N}个股票月份上SHAP值绝对值的平均",
+    "评级分歧在5个种子模型中的平均绝对SHAP最大为{DIV_SEED_MAX}，仍低于其他12个因子各自在5个种子中的最小值",
+    "分窗口看，评级分歧在2022年窗口排第{DIV_R22}，占{DIV_P22}%，在2023年至2025年的窗口都排第13，占{DIV_P_MIN}%至{DIV_P_MAX}%。",
+    "ESG评分水平在4个窗口依次排第{LVL_R22}、{LVL_R23}、{LVL_R24}和{LVL_R25}。",
+    "合计看，第1组和第5组的SHAP均值为正，分别为{B1}和{B5}，第2至4组为负，在{BMID_MIN}至{BMID_MAX}之间，两头高、中间低，不随评级分歧单调变化，排名与SHAP值的秩相关只有{RC_合计}。",
+    "各组均值的绝对值最大为{B_ABSMAX}，不到预测得分截面标准差{SH_SD}的十分之一。",
+    "分窗口看，排名与SHAP值的秩相关依次为{RC_2022}、{RC_2023}、{RC_2024}和{RC_2025}，2022年窗口为负，之后3个窗口为正。",
+    "2022年窗口第1组为{B22_1}，第4组为{B22_4}，起伏最大；2025年窗口第1组为{B25_1}，接近0。",
+    "颜色为与评级分歧交互最强的{INT_TOP_PARTNER}的排名百分位",
+    "评级分歧的主效应平均绝对值为{DIV_MAIN}，相当于它平均绝对SHAP的{DIV_MAIN_PCT}%，模型对评级分歧的使用以单独起作用为主。",
+    "与评级分歧交互最强的是{INT_TOP_PARTNER}，平均绝对交互为{INT_TOP}，在全部{N_PAIRS}个因子对中排第{INT_TOP_RANK}，为评级分歧主效应的{INT_TOP_PCT}%；与ESG评分水平的交互为{INT_LVL}，排第{INT_LVL_RANK}。",
+    "全部因子对中交互最强的是账面市值比BP与近1月收益，为{INT_MAX}。",
+    "月度平均的绝对值最大为{CORR_MAX}，出现在{CORR_MAX_NAME}，与ESG评分水平为{CORR_LVL}。",
+    "20日波动率与20日换手率为{C_VT}，盈利收益率EP与ROE为{C_EPROE}，营收增长与净利润增长为{C_GROW}，",
+    "同一时期，XGBoost上分歧信息集相对评分信息集的月均收益差为{XG_D}%，NW t值为{XG_T}。",
 ]
 
 
@@ -302,6 +388,40 @@ def main() -> int:
     assert_that("results/backtest_8factor_prelim/" in text, "正文注明八因子结果的位置")
     sc = pd.read_csv(RB / "sample_change.csv")
     assert_that(set(sc["口径"]) == {"四家口径", "5月起用"}, "样本变化表只含两种口径")
+    # 5.8节
+    sh = load_shap()
+    imp, yr, d, b, inter, corr, add, rep = (sh[k] for k in ["imp", "yr", "dir", "bins", "inter", "corr", "add", "rep"])
+    assert_that((rep["最大绝对差"] == 0).all() and len(rep) == 5, "重新训练与正式对照的5项核对最大绝对差都为0")
+    assert_that((add["与预测得分的最大绝对差"] < 1e-6).all() and len(add) == 4, "可加性核对：4个窗口的最大绝对差都不到0.000001")
+    assert_that(len(imp) == 13 and imp.loc["评级分歧", "排名"] == 13, "13个因子，评级分歧排最后")
+    top4 = imp.sort_values("排名").index[:4].tolist()
+    assert_that(top4 == ["20日换手率", "对数流通市值", "12-1月动量", "近1月收益"], "前4位是换手率、市值、动量、近1月收益")
+    assert_that(imp.loc["评级分歧", "种子最大"] < imp.drop("评级分歧")["种子最小"].min(), "评级分歧的种子最大值低于其他因子的种子最小值")
+    yd = yr[yr["因子"] == "评级分歧"].set_index("重训年份")["排名"]
+    yl = yr[yr["因子"] == "ESG评分水平"].set_index("重训年份")["排名"]
+    assert_that((yd.loc[2023:2025] == 13).all() and (yl >= 10).all() and (yd.drop(2022) >= 10).all(),
+                "除2022年的评级分歧外，两个ESG变量在各窗口排第10至13位")
+    bt = b[b["重训年份"] == "合计"].set_index("分组")["SHAP均值"]
+    assert_that(bt[1] > 0 and bt[5] > 0 and (bt.loc[2:4] < 0).all(), "合计：第1、5组为正，第2至4组为负")
+    assert_that(bt.abs().max() < float(v["SH_SD"]) / 10, "各组均值的绝对值不到截面标准差的十分之一")
+    rc = d["排名与SHAP的秩相关"]
+    assert_that(rc["2022"] < 0 and (rc[["2023", "2024", "2025"]] > 0).all(), "秩相关2022年为负，之后3个窗口为正")
+    by_window = b[b["重训年份"] != "合计"].groupby("重训年份")["SHAP均值"].agg(lambda s: s.max() - s.min())
+    assert_that(by_window.idxmax() == "2022", "2022年窗口五组的起伏最大")
+    assert_that(int(d.loc["合计", "样本数"]) == int(d.drop("合计")["样本数"].sum()), "合计股票月份数等于各窗口之和")
+    assert_that(len(inter) == 78, "78个因子对")
+    ranked = inter.sort_values("平均绝对交互", ascending=False)
+    first = ranked.iloc[0]
+    assert_that({first["因子A"], first["因子B"]} == {"账面市值比BP", "近1月收益"}, "交互最强的是BP与近1月收益")
+    with_div = ranked[(ranked["因子A"] == "评级分歧") | (ranked["因子B"] == "评级分歧")]
+    assert_that((with_div["平均绝对交互"] < imp.loc["评级分歧", "主效应平均绝对值"]).all(), "评级分歧的交互都弱于它的主效应")
+    c = corr["评级分歧"].drop("评级分歧")
+    others = corr.drop(index="评级分歧", columns="评级分歧")
+    pairs = others.where(np.triu(np.ones(others.shape, dtype=bool), k=1)).stack().sort_values(ascending=False)
+    assert_that(set(pairs.index[:3]) == {("20日波动率", "20日换手率"), ("盈利收益率EP", "ROE"), ("营收增长", "净利润增长")},
+                "其他因子之间相关最强的3对")
+    assert_that(c.abs().max() < 0.1, "评级分歧与其他因子的截面相关都很小")
+    assert_that("results/shap/importance.png" in text and "results/shap/dependence_esg_div.png" in text, "图5-2、5-3的路径")
 
     if problems:
         print(f"共{len(problems)}处对不上：")

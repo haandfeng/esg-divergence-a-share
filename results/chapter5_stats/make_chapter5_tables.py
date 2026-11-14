@@ -1,8 +1,9 @@
 """生成第5章的表格正文，写到results/chapter5_stats/chapter_tables.md，供贴进第5章_初稿.md。
 
-数据含义：全部取自results/backtest/和results/robustness/下已有的CSV，不重跑实验。
+数据含义：全部取自results/backtest/、results/robustness/和results/shap/下已有的CSV，不重跑实验。
 每张表的数字按固定位数四舍五入：收益、波动率、回撤、换手率、权重以百分比表示，保留两位；
-夏普比率、信息比率、t值保留两位；秩IC均值、IC为正占比保留三位；增量检验的月均收益差保留三位。
+夏普比率、信息比率、t值保留两位；秩IC均值、IC为正占比保留三位；增量检验的月均收益差保留三位；
+SHAP值保留五位，SHAP占比保留一位，评级分歧排名与SHAP的秩相关保留三位。
 运行：uv run python results/chapter5_stats/make_chapter5_tables.py
 """
 from pathlib import Path
@@ -12,6 +13,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[2]
 BT = ROOT / "results" / "backtest"
 RB = ROOT / "results" / "robustness"
+SH = ROOT / "results" / "shap"
 MODELS = {"等权打分": "ew", "Ridge": "ridge", "XGBoost": "xgb"}
 SETS = ["基准信息集", "评分信息集", "分歧信息集"]
 SPECS = ["主口径", "四家口径", "5月起用", "成本加倍"]
@@ -135,6 +137,31 @@ def table_prelim(inc8: pd.DataFrame, inc11: pd.DataFrame) -> str:
     return md(["模型", "比较", "八因子月均收益差(%)", "八因子NW t值", "十一因子月均收益差(%)", "十一因子NW t值"], rows)
 
 
+def table_shap_importance(imp: pd.DataFrame) -> str:
+    rows = [[str(int(r["排名"])), r["因子"], f(r["平均绝对SHAP"], 5), f(r["占比(%)"], 1), f(r["种子最小"], 5),
+             f(r["种子最大"], 5)] for _, r in imp.sort_values("排名").iterrows()]
+    return md(["排名", "因子", "平均绝对SHAP", "占比(%)", "单个种子最小", "单个种子最大"], rows)
+
+
+SHAP_WINDOWS = ["合计", "2022", "2023", "2024", "2025"]
+SHAP_BIN_NAMES = {1: "第1组（分歧最低）", 5: "第5组（分歧最高）"}
+
+
+def load_shap_direction() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """评级分歧各分组的SHAP均值和各窗口的方向汇总，重训年份统一读成文字，与“合计”同列。"""
+    bins = pd.read_csv(SH / "esg_div_bins.csv", dtype={"重训年份": str})
+    direction = pd.read_csv(SH / "esg_div_direction.csv", dtype={"重训年份": str}).set_index("重训年份")
+    return bins, direction
+
+
+def table_shap_bins(bins: pd.DataFrame, direction: pd.DataFrame) -> str:
+    b = bins.pivot(index="分组", columns="重训年份", values="SHAP均值")
+    rows = [[SHAP_BIN_NAMES.get(g, f"第{g}组")] + [f(b.loc[g, w], 5) for w in SHAP_WINDOWS] for g in b.index]
+    rows.append(["排名与SHAP的秩相关"] + [f(direction.loc[w, "排名与SHAP的秩相关"], 3) for w in SHAP_WINDOWS])
+    rows.append(["股票月份数"] + [str(int(direction.loc[w, "样本数"])) for w in SHAP_WINDOWS])
+    return md(["评级分歧排名分组", "合计", *[f"{w}年窗口" for w in SHAP_WINDOWS[1:]]], rows)
+
+
 def build_tables() -> dict:
     bt = load_backtest()
     ic_sum = pd.read_csv(ROOT / "results" / "backtest" / "ic_summary.csv") if (BT / "ic_summary.csv").exists() else None
@@ -171,6 +198,8 @@ def all_tables() -> dict:
         "表5-6 稳健性检验的绩效范围": table_rob_metrics(rob["metrics"]),
         "表5-7 稳健性检验的增量检验": table_rob_incremental(rob["incremental"]),
         "表5-8 八因子与十一因子的增量检验": table_prelim(load_prelim_incremental(), inc),
+        "表5-9 各因子的平均绝对SHAP": table_shap_importance(pd.read_csv(SH / "importance.csv")),
+        "表5-10 评级分歧各分组的SHAP均值": table_shap_bins(*load_shap_direction()),
     }
 
 
