@@ -1,6 +1,7 @@
 """单因子检验：评级分歧、ESG评分水平和传统因子与下月收益的关系。
 
-样本：主口径的共同有效样本，调仓月为2020年1月至2025年11月（2025年12月暂时没有下月收益）。
+样本：主口径下三家评级齐全且有下月收益的股票月份，调仓月为2020年1月至2025年11月（2025年12月暂时没有下月收益）。
+不要求传统因子都不缺失，各因子分别剔除自身缺失的观测，所以比共同有效样本多出个别股票月份。
 检验内容：
 1. 各因子的月度秩IC：均值、ICIR、Newey-West t值、为正的月份占比。评级分歧和ESG评分水平
    另报告行业和规模中性化后的IC。
@@ -98,8 +99,9 @@ def main():
     months = main_sample["month_end"]
     summary = "\n\n".join([
         "# 单因子检验结果",
-        f"样本：主口径共同有效样本，调仓月{months.min():%Y-%m}至{months.max():%Y-%m}，"
-        f"{months.nunique()}个月，{len(main_sample)}个股票月份。"
+        f"样本：主口径下评级齐全且有下月收益的股票月份，调仓月{months.min():%Y-%m}至{months.max():%Y-%m}，"
+        f"{months.nunique()}个月，{len(main_sample)}个股票月份，其中传统因子都不缺失的共同有效样本"
+        f"{int(main_sample[available].notna().all(axis=1).sum())}个，其余的在涉及缺失因子的检验中剔除。"
         + (f"暂未纳入（缺失过多）：{'、'.join(NAMES[f] for f in skipped)}。" if skipped else ""),
         "全样本描述性证据，建模时的因子方向和筛选只能依据训练期。",
         "## 月度秩IC", to_markdown(ic_table),

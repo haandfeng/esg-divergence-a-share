@@ -11,10 +11,12 @@ data/raw/mendeley_krnfm86389/。时点处理沿用主流程：调仓日为月末
 - esg_by_year.csv          分歧和水平的逐年均值、标准差、两者的截面相关
 - agency_corr.csv          三家机构评级的两两秩相关（每年1月末截面）
 - div_persistence.csv      评级分歧相邻月份的截面秩相关
+- key_numbers.csv          正文引用的样本量和参照值
 - single_factor_tables.md  单因子检验结果表，全部由results/factor_tests/下的CSV转成，不改动数字
 - chapter_tables.md        第3章各表，列名和行名改成正文用词，数字不变，每张表前有表号标记
 - summary.md               上述统计的汇总，供写作引用
 运行：PYTHONPATH=code uv run python results/chapter3_stats/make_chapter3_stats.py
+稿件里的数字是否与这些结果一致：uv run python results/chapter3_stats/check_chapter3_numbers.py
 """
 import numpy as np
 import pandas as pd
@@ -291,8 +293,19 @@ def main():
     no_may = fmt_months(df.loc[~df.groupby("month_end")["ok_may"].transform("any"), "month_end"].unique())
     n_months_all, n_months_label = df["month_end"].nunique(), labeled["month_end"].nunique()
 
+    # 正文引用、结果文件里没有现成表格的数字，供check_chapter3_numbers.py核对稿件
+    key_numbers = pd.DataFrame([
+        ("调仓日数", f"{n_months_all}"), ("有下月收益的调仓日数", f"{n_months_label}"),
+        ("共同有效样本股票月份", f"{len(common)}"), ("有下月收益的共同有效样本股票月份", f"{n_tests}"),
+        ("单因子检验样本股票月份", f"{len(labeled)}"), ("Fama-MacBeth模型1和模型2的样本", f"{n_fm12}"),
+        ("Fama-MacBeth模型3的样本", f"{n_fm3}"), ("四家口径检验样本", f"{n_4}"), ("晚用口径检验样本", f"{n_may}"),
+        ("相互独立时评级分歧的均值", f"{ref['div_mean']:.3f}"),
+        ("相互独立时ESG评分水平的标准差", f"{ref['level_sd']:.3f}"),
+        ("单家机构百分位的标准差", f"{np.mean(ref['single_sd']):.3f}"),
+    ], columns=["名称", "数值"])
     tables = {"sample_by_year": by_year_n, "agency_coverage": coverage, "esg_distribution": overall,
-              "esg_by_year": by_year_esg, "agency_corr": corr, "div_persistence": persist}
+              "esg_by_year": by_year_esg, "agency_corr": corr, "div_persistence": persist,
+              "key_numbers": key_numbers}
     for name, t in tables.items():
         t.to_csv(OUT / f"{name}.csv", index=False, encoding="utf-8-sig")
     (OUT / "single_factor_tables.md").write_text(single_factor_tables() + "\n", encoding="utf-8")
