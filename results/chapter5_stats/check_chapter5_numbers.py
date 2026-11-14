@@ -491,6 +491,10 @@ def main() -> int:
     assert_that((st["规模"] < 0).all() and (st["价值"] > 0).all() and (st["20日波动率"] < 0).all(), "风格偏向：小市值、价值、低波动")
     others_turn = st[st["模型"] != "Ridge"]["20日换手率"]
     assert_that(others_turn.abs().max() < 0.03, "Ridge以外组合的换手率暴露接近0")
+    assert_that((st[st["模型"] == "Ridge"]["20日换手率"] < 0).all(), "Ridge的3个组合偏向低换手")
+    assert_that(int(e["bc"]["月数"]) == 47 and len(dc) == len(st) == len(rg) == 9
+                and list(st.columns[2:]) == T.EX_STYLES and len(T.EX_STYLES) == 5,
+                "暴露分析为9个组合、47个月、5个风格变量，与正文写的个数一致")
     assert_that((rg["价值因子NW_t值"] >= 2).all() and (rg["规模因子NW_t值"].abs() < 2).all()
                 and (rg["基准收益NW_t值"] <= -2).all() and (rg["截距NW_t值"].abs() < 2).all(), "风格回归各系数的显著性")
     xg, og = rg[rg["模型"] == "XGBoost"], rg[rg["模型"] != "XGBoost"]

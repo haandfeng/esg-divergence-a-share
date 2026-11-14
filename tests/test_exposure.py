@@ -85,3 +85,22 @@ def test_style_regression_recovers_coefficients_by_name():
     assert out["规模因子"] == pytest.approx(-0.2)
     assert out["价值因子"] == pytest.approx(0.3)
     assert out["R2"] == pytest.approx(1.0)
+
+
+def test_style_regression_newey_west_t_matches_hand_calculation():
+    # x = 1、1、−1、−1，残差e = −0.01、0.01、−0.03、0.03，y = 0.02 + 0.5x + e。
+    # x与常数、与e都正交，所以OLS给出截距0.02、斜率0.5，残差正好是e，X'X = diag(4, 4)。
+    # 截距：自协方差γ0=5e-4、γ1=−3.25e-4、γ2=1.5e-4、γ3=−7.5e-5，Bartlett权重0.75、0.5、0.25，
+    #   长期方差 = 5e-4 + 2(0.75γ1 + 0.5γ2 + 0.25γ3) = 1.25e-4，Var(截距) = 4×1.25e-4/4² = 3.125e-5，
+    #   t = 0.02/√3.125e-5 = 8/√5（同tests/test_backtest.py的月度收益差）。
+    # 斜率：u = x·e = −0.01、0.01、0.03、−0.03，γ0=5e-4、γ1=−1.75e-4、γ2=−1.5e-4、γ3=7.5e-5，
+    #   长期方差 = 5e-4 + 2(−1.3125e-4 − 0.75e-4 + 0.1875e-4) = 1.25e-4，Var(斜率) = 4×1.25e-4/4² = 3.125e-5，
+    #   t = 0.5/√3.125e-5 = 40√5。不做Newey-West调整或滞后阶数取0时，两个t值都会不同。
+    x = pd.DataFrame({"基准收益": [1.0, 1.0, -1.0, -1.0]})
+    e = np.array([-0.01, 0.01, -0.03, 0.03])
+    y = pd.Series(0.02 + 0.5 * x["基准收益"].to_numpy() + e)
+    out = style_regression(y, x, lags=3)
+    assert out["截距"] == pytest.approx(0.02)
+    assert out["基准收益"] == pytest.approx(0.5)
+    assert out["截距_t"] == pytest.approx(8 / 5 ** 0.5)
+    assert out["基准收益_t"] == pytest.approx(40 * 5 ** 0.5)
