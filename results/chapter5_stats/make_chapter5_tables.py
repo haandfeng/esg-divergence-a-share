@@ -1,8 +1,9 @@
 """生成第5章的表格正文，写到results/chapter5_stats/chapter_tables.md，供贴进第5章_初稿.md。
 
-数据含义：全部取自results/backtest/、results/robustness/和results/shap/下已有的CSV，不重跑实验。
-每张表的数字按固定位数四舍五入：收益、波动率、回撤、换手率、权重以百分比表示，保留两位；
+数据含义：全部取自results/backtest/、results/robustness/、results/exposure/和results/shap/下已有的CSV，
+不重跑实验。每张表的数字按固定位数四舍五入：收益、波动率、回撤、换手率、权重以百分比表示，保留两位；
 夏普比率、信息比率、t值保留两位；秩IC均值、IC为正占比保留三位；增量检验的月均收益差保留三位；
+行业分解的月均收益保留三位、行业偏离度保留一位，风格暴露保留三位，风格回归的截距保留三位、系数和R²保留两位；
 SHAP值保留五位，SHAP占比保留一位，评级分歧排名与SHAP的秩相关保留三位。
 运行：uv run python results/chapter5_stats/make_chapter5_tables.py
 """
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BT = ROOT / "results" / "backtest"
 RB = ROOT / "results" / "robustness"
 SH = ROOT / "results" / "shap"
+EX = ROOT / "results" / "exposure"
 MODELS = {"等权打分": "ew", "Ridge": "ridge", "XGBoost": "xgb"}
 SETS = ["基准信息集", "评分信息集", "分歧信息集"]
 SPECS = ["主口径", "四家口径", "5月起用", "成本加倍"]
@@ -184,6 +186,33 @@ def ic_and_quintile_summary(bt: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
     return pd.DataFrame(ic_rows), pd.DataFrame(q_rows)
 
 
+def with_t(x, t, d):
+    return f"{f(x, d)}（{f(t, 2)}）"
+
+
+def table_decomposition(dc: pd.DataFrame) -> str:
+    rows = [[r["模型"], r["信息集"], f(r["行业偏离度(%)"], 1), f(r["超额收益(%)"], 3),
+             with_t(r["行业配置(%)"], r["行业配置NW_t值"], 3), with_t(r["行业内选股(%)"], r["行业内选股NW_t值"], 3),
+             f(r["交易成本(%)"], 3), f(r["基准近似误差(%)"], 3)] for _, r in dc.iterrows()]
+    return md(["模型", "信息集", "行业偏离度(%)", "超额收益(%)", "行业配置(%)", "行业内选股(%)", "交易成本(%)",
+               "基准近似误差(%)"], rows)
+
+
+EX_STYLES = ["规模", "价值", "12-1月动量", "20日波动率", "20日换手率"]
+
+
+def table_style(st: pd.DataFrame) -> str:
+    rows = [[r["模型"], r["信息集"], *(f(r[c], 3) for c in EX_STYLES)] for _, r in st.iterrows()]
+    return md(["模型", "信息集", *EX_STYLES], rows)
+
+
+def table_regression(rg: pd.DataFrame) -> str:
+    rows = [[r["模型"], r["信息集"], with_t(r["截距(%)"], r["截距NW_t值"], 3),
+             with_t(r["基准收益系数"], r["基准收益NW_t值"], 2), with_t(r["规模因子系数"], r["规模因子NW_t值"], 2),
+             with_t(r["价值因子系数"], r["价值因子NW_t值"], 2), f(r["R2"], 2)] for _, r in rg.iterrows()]
+    return md(["模型", "信息集", "截距(%)", "基准收益系数", "规模因子系数", "价值因子系数", "R²"], rows)
+
+
 def all_tables() -> dict:
     bt = load_backtest()
     ic, q = ic_and_quintile_summary(bt)
@@ -198,8 +227,11 @@ def all_tables() -> dict:
         "表5-6 稳健性检验的绩效范围": table_rob_metrics(rob["metrics"]),
         "表5-7 稳健性检验的增量检验": table_rob_incremental(rob["incremental"]),
         "表5-8 八因子与十一因子的增量检验": table_prelim(load_prelim_incremental(), inc),
-        "表5-9 各因子的平均绝对SHAP": table_shap_importance(pd.read_csv(SH / "importance.csv")),
-        "表5-10 评级分歧各分组的SHAP均值": table_shap_bins(*load_shap_direction()),
+        "表5-9 超额收益的行业分解": table_decomposition(pd.read_csv(EX / "decomp.csv")),
+        "表5-10 组合相对基准的风格暴露": table_style(pd.read_csv(EX / "style.csv")),
+        "表5-11 风格回归": table_regression(pd.read_csv(EX / "regression.csv")),
+        "表5-12 各因子的平均绝对SHAP": table_shap_importance(pd.read_csv(SH / "importance.csv")),
+        "表5-13 评级分歧各分组的SHAP均值": table_shap_bins(*load_shap_direction()),
     }
 
 

@@ -150,6 +150,64 @@ def values() -> dict:
     v["P8_NMIN"], v["P8_NMAX"] = re.search(r"每月(\d+)至(\d+)只股票", prelim_summary).groups()
     v["XG_T"] = one("XGBoost", comp_d, "NW_t值", 2)
     v.update(shap_values())
+    v.update(exposure_values())
+    return v
+
+
+def load_exposure() -> dict:
+    ex = T.EX
+    return {"bc": pd.read_csv(ex / "bench_check.csv").iloc[0], "dc": pd.read_csv(ex / "decomp.csv"),
+            "st": pd.read_csv(ex / "style.csv"), "rg": pd.read_csv(ex / "regression.csv"),
+            "ft": pd.read_csv(ex / "factor_table.csv").set_index("因子"),
+            "bs": pd.read_csv(ex / "bench_style.csv", index_col=0).iloc[:, 0],
+            "act": pd.read_csv(ex / "industry_active.csv")}
+
+
+def exposure_values() -> dict:
+    """5.8节的数字，取自results/exposure/。"""
+    e = load_exposure()
+    bc, dc, st, rg, ft, bs, act = (e[k] for k in ["bc", "dc", "st", "rg", "ft", "bs", "act"])
+    v = {"EX_CORR": f"{bc['月度相关系数']:.4f}", "EX_DIFF": f"{bc['月均差(%)']:.3f}",
+         "EX_TE": f"{bc['年化跟踪误差(%)']:.2f}", "EX_FIN": f"{bc['金融业基准权重均值(%)']:.1f}"}
+
+    def put(prefix, x, d, scale=1.0):
+        v[prefix + "_MIN"], v[prefix + "_MAX"] = rng(x, d, scale)
+
+    put("DEV", dc["行业偏离度(%)"], 1)
+    put("ALLOC", dc["行业配置(%)"], 3)
+    put("ALLOC_T", dc["行业配置NW_t值"], 2)
+    put("SEL", dc["行业内选股(%)"], 3)
+    put("SEL_T", dc["行业内选股NW_t值"], 2)
+    put("COST", dc["交易成本(%)"], 3)
+    put("XEXC", dc[dc["模型"] == "XGBoost"]["超额收益(%)"], 3)
+    v["EX_ERR"] = f"{dc['基准近似误差(%)'].iloc[0]:.3f}"
+    put("G", act[act["行业"] == "G"]["权重差"], 1, 100)
+    put("C15", act[act["行业"] == "C15"]["权重差"], 1, 100)
+    v["J_ACT"] = f"{-act[act['行业'] == 'J']['权重差'].iloc[0] * 100:.1f}"
+    put("SZ", st["规模"], 3)
+    put("VAL", st["价值"], 3)
+    put("VOLX", st["20日波动率"], 3)
+    put("MOMX", st["12-1月动量"], 3)
+    put("TURN_R", st[st["模型"] == "Ridge"]["20日换手率"], 3)
+    for i, name in enumerate(["规模", "价值", "12-1月动量", "20日波动率", "20日换手率"]):
+        v[f"BS{i}"] = f"{bs[name]:.3f}"
+    v["DEV_GAP"] = f"{dc.groupby('模型')['行业偏离度(%)'].agg(lambda s: s.max() - s.min()).max():.1f}"
+    styles = ["规模", "价值", "12-1月动量", "20日波动率", "20日换手率"]
+    v["STY_GAP"] = f"{st.groupby('模型')[styles].agg(lambda s: s.max() - s.min()).max().max():.3f}"
+    put("HC", rg["价值因子系数"], 2)
+    put("HT", rg["价值因子NW_t值"], 2)
+    put("SC", rg["规模因子系数"], 2)
+    put("ST", rg["规模因子NW_t值"], 2)
+    put("CC", rg["基准收益系数"], 2)
+    put("BETA", 1 + rg["基准收益系数"], 2)
+    put("R2", rg["R2"], 2)
+    put("A", rg["截距(%)"], 3)
+    put("AT", rg["截距NW_t值"], 2)
+    v["HML_M"], v["HML_T"] = f"{ft.loc['价值因子', '月均收益(%)']:.3f}", f"{ft.loc['价值因子', 'NW_t值']:.2f}"
+    v["SMB_M"], v["SMB_T"] = f"{ft.loc['规模因子', '月均收益(%)']:.3f}", f"{ft.loc['规模因子', 'NW_t值']:.2f}"
+    x = st[st["模型"] == "XGBoost"]
+    put("XVAL", x["价值"], 3)
+    put("XHC", rg[rg["模型"] == "XGBoost"]["价值因子系数"], 2)
     return v
 
 
@@ -260,7 +318,30 @@ SENTENCES = [
     "八因子时，XGBoost的评分信息集减基准信息集的月均收益差为{P8_D}%，NW t值为{P8_T}，超过2，是12个比较中唯一达到这一水平的；其余5个比较的NW t值在{P8R_T_MIN}至{P8R_T_MAX}之间。",
     "加入三个因子后，同一比较的月均收益差降为{P11_D}%，t值为{P11_T}，不再显著。",
     "分歧信息集相对评分信息集的比较在两套结果下都不显著，t值在八因子时为{P8D_T_MIN}至{P8D_T_MAX}，在十一因子时为{P11D_T_MIN}至{P11D_T_MAX}。",
-    # 5.8节
+    # 5.8节：行业和风格暴露
+    "47个月里，近似基准与中证800全收益指数的月度收益相关系数为{EX_CORR}，但月均收益高出{EX_DIFF}%，年化跟踪误差为{EX_TE}%。",
+    "金融业在近似基准中的权重月均为{EX_FIN}%。",
+    "9个组合的行业偏离度月均为{DEV_MIN}%至{DEV_MAX}%，接近一半的组合与基准的行业分布不同。",
+    "组合在金融业的权重为0，比近似基准低{J_ACT}个百分点。",
+    "9个组合超配最多的都是交通运输、仓储和邮政业，超配{G_MIN}至{G_MAX}个百分点；酒、饮料和精制茶制造业在9个组合中都低配",
+    "行业配置的月均值在{ALLOC_MIN}%至{ALLOC_MAX}%之间，9个组合都为负，NW t值在{ALLOC_T_MIN}至{ALLOC_T_MAX}之间，都不显著。",
+    "行业内选股的月均值在{SEL_MIN}%至{SEL_MAX}%之间，9个组合都为正，NW t值在{SEL_T_MIN}至{SEL_T_MAX}之间，其中等权打分的基准信息集和分歧信息集、Ridge的基准信息集超过2。",
+    "交易成本的月均值在{COST_MIN}%至{COST_MAX}%之间，基准近似误差为{EX_ERR}%。",
+    "XGBoost三个组合的月均超额收益为{XEXC_MIN}%至{XEXC_MAX}%，都小于这一项，所以它们相对近似基准的扣费后月均收益为负。",
+    "近似基准的平均排名百分位依次为{BS0}、{BS1}、{BS2}、{BS3}和{BS4}。",
+    "9个组合的规模暴露在{SZ_MIN}至{SZ_MAX}之间，偏向小市值，这主要来自等权持有：近似基准按流通市值加权，规模排名百分位平均为{BS0}，而从全部成分股中随机等权选取的组合平均约为0.5。",
+    "价值暴露在{VAL_MIN}至{VAL_MAX}之间，都偏向高账面市值比的股票；20日波动率的暴露在{VOLX_MIN}至{VOLX_MAX}之间，都偏向低波动的股票。",
+    "动量的暴露在{MOMX_MIN}至{MOMX_MAX}之间，接近0；换手率只有Ridge的3个组合偏向低换手，为{TURN_R_MIN}至{TURN_R_MAX}。",
+    "同一模型内三个信息集的行业偏离度最多相差{DEV_GAP}个百分点，5个风格暴露最多相差{STY_GAP}。",
+    "价值因子系数在{HC_MIN}至{HC_MAX}之间，NW t值在{HT_MIN}至{HT_MAX}之间，9个组合都显著为正。",
+    "规模因子系数在{SC_MIN}至{SC_MAX}之间，NW t值在{ST_MIN}至{ST_MAX}之间，都不显著。",
+    "基准收益系数在{CC_MIN}至{CC_MAX}之间，都显著为负，即在控制规模因子和价值因子之后，组合对基准的敏感度约为{BETA_MIN}至{BETA_MAX}，",
+    "R²在{R2_MIN}至{R2_MAX}之间，",
+    "风格回归截距在{A_MIN}%至{A_MAX}%之间，NW t值在{AT_MIN}至{AT_MAX}之间，9个组合都不显著。",
+    "样本外期内，价值因子的月均收益为{HML_M}%，NW t值为{HML_T}；规模因子为{SMB_M}%，NW t值为{SMB_T}。",
+    "XGBoost三个组合的价值暴露为{XVAL_MIN}至{XVAL_MAX}，价值因子系数为{XHC_MIN}至{XHC_MAX}，都低于等权打分和Ridge，交易成本也更高",
+    "按流通市值加权的近似基准每月比中证800全收益指数高{EX_ERR}%，这一差额的来源无法区分",
+    # 5.9节：SHAP
     "各窗口的基准值在{SH_BASE_MIN}至{SH_BASE_MAX}之间，接近排名百分位的中点。",
     "4个窗口合计解释{SH_N}个股票月份，每个股票月份由它所属窗口的模型解释。",
     "作为大小的参照，样本外各月预测得分的截面标准差平均为{SH_SD}。",
@@ -388,7 +469,37 @@ def main() -> int:
     assert_that("results/backtest_8factor_prelim/" in text, "正文注明八因子结果的位置")
     sc = pd.read_csv(RB / "sample_change.csv")
     assert_that(set(sc["口径"]) == {"四家口径", "5月起用"}, "样本变化表只含两种口径")
-    # 5.8节
+    # 5.8节：行业和风格暴露
+    e = load_exposure()
+    dc, st, rg, act = e["dc"], e["st"], e["rg"], e["act"]
+    parts = dc[["行业配置(%)", "行业内选股(%)", "交易成本(%)", "基准近似误差(%)"]].sum(axis=1)
+    assert_that((parts - dc["超额收益(%)"]).abs().max() < 1e-9, "表5-9的超额收益等于其后四列之和")
+    assert_that(len(dc) == 9 and (dc["行业配置(%)"] < 0).all() and (dc["行业配置NW_t值"].abs() < 2).all(), "行业配置都为负且不显著")
+    assert_that((dc["行业内选股(%)"] > 0).all(), "行业内选股都为正")
+    big = dc[dc["行业内选股NW_t值"] >= 2][["模型", "信息集"]].values.tolist()
+    assert_that(big == [["等权打分", "基准信息集"], ["等权打分", "分歧信息集"], ["Ridge", "基准信息集"]], "行业内选股t值超过2的三个组合")
+    assert_that(dc["基准近似误差(%)"].nunique() == 1, "各组合的基准近似误差相同")
+    xe = dc[dc["模型"] == "XGBoost"]["超额收益(%)"]
+    assert_that((xe < dc["基准近似误差(%)"].iloc[0]).all(), "XGBoost的月均超额收益都小于基准近似误差")
+    mean_act = act.copy()
+    top = mean_act.loc[mean_act.groupby(["模型", "信息集"])["权重差"].idxmax(), "行业"]
+    assert_that(set(top) == {"G"}, "9个组合超配最多的都是交通运输业")
+    low = mean_act.loc[mean_act.groupby(["模型", "信息集"])["权重差"].idxmin(), "行业"]
+    assert_that(set(low) == {"J"}, "9个组合低配最多的都是金融业")
+    c15 = act[act["行业"] == "C15"]["权重差"]
+    assert_that(len(c15) == 9 and (c15 < 0).all(), "9个组合都低配酒饮料")
+    assert_that((st["规模"] < 0).all() and (st["价值"] > 0).all() and (st["20日波动率"] < 0).all(), "风格偏向：小市值、价值、低波动")
+    others_turn = st[st["模型"] != "Ridge"]["20日换手率"]
+    assert_that(others_turn.abs().max() < 0.03, "Ridge以外组合的换手率暴露接近0")
+    assert_that((rg["价值因子NW_t值"] >= 2).all() and (rg["规模因子NW_t值"].abs() < 2).all()
+                and (rg["基准收益NW_t值"] <= -2).all() and (rg["截距NW_t值"].abs() < 2).all(), "风格回归各系数的显著性")
+    xg, og = rg[rg["模型"] == "XGBoost"], rg[rg["模型"] != "XGBoost"]
+    xs, os_ = st[st["模型"] == "XGBoost"], st[st["模型"] != "XGBoost"]
+    assert_that(xg["价值因子系数"].max() < og["价值因子系数"].min() and xs["价值"].max() < os_["价值"].min(),
+                "XGBoost的价值暴露和价值因子系数都低于另两个模型")
+    xc, oc = dc[dc["模型"] == "XGBoost"]["交易成本(%)"], dc[dc["模型"] != "XGBoost"]["交易成本(%)"]
+    assert_that(xc.max() < oc.min(), "XGBoost的交易成本更高（成本为负值，绝对值更大）")
+    # 5.9节：SHAP
     sh = load_shap()
     imp, yr, d, b, inter, corr, add, rep = (sh[k] for k in ["imp", "yr", "dir", "bins", "inter", "corr", "add", "rep"])
     assert_that((rep["最大绝对差"] == 0).all() and len(rep) == 5, "重新训练与正式对照的5项核对最大绝对差都为0")
