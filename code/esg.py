@@ -4,7 +4,7 @@
 （DOI 10.17632/krnfm86389.1，CC BY 4.0），按机构分文件给出2017—2024年各公司的年度评级。
 文件与机构的对应：ssi为华证，wind为Wind，syntao为商道融绿，susallwave为盟浪。
 
-计算步骤，决定和理由见docs/adr/0002-free-data-and-esg-design.md：
+计算步骤为旧数据阶段ADR 0002的设定（旧数据阶段，该ADR已删除，原文见git提交91dfe1a），新设计见docs/adr/0006-multi-agency-ratings-and-availability.md：
 1. 各机构的等级按从低到高换成序数，例如华证的C为1、AAA为9。
 2. 第t年的评级从t+1年1月末的调仓日起使用，用满12个月；稳健性检验改为从t+1年5月末起使用。
 3. 每个月末，在研究样本里机构组合内各家都有评级的股票中，把每家的序数换成排名百分位，并列取平均名次。

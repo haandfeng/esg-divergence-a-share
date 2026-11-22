@@ -1,6 +1,6 @@
 """样本外回测用到的计算：截面排名、等权打分、扩展窗口训练、选股、组合收益和绩效指标。
 
-规则见docs/adr/0003-rolling-training-and-portfolio-rules.md。供run_backtest.py调用，也便于单元测试。
+规则为旧数据阶段ADR 0003的设定（旧数据阶段，该ADR已删除，原文见git提交91dfe1a），新设计见docs/adr/0007-quarterly-rebalancing-and-experiments.md。供run_backtest.py调用，也便于单元测试。
 时点约定与factors.py相同：调仓日t为月末最后一个交易日，按t的收盘价调仓，ret_next是t到下一个
 调仓日的收益。
 """

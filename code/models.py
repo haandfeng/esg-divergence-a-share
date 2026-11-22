@@ -1,6 +1,6 @@
 """Ridge和XGBoost的训练与预测，以及只调一次的超参数选择。
 
-规则见docs/adr/0003-rolling-training-and-portfolio-rules.md：
+规则为旧数据阶段ADR 0003的设定（旧数据阶段，该ADR已删除，原文见git提交91dfe1a），新设计见docs/adr/0007-quarterly-rebalancing-and-experiments.md：
 - 输入因子已在共同有效样本内换成每月的排名百分位；预测目标LABEL是下月收益在共同有效样本中的
   截面排名百分位，由run_backtest.py生成。
 - 超参数只调一次：2020年1月至2021年6月训练，2021年7月至12月验证，选验证期平均秩IC最高的一组，
