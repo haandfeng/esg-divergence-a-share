@@ -5,7 +5,7 @@ import pytest
 
 from build_ratings import (VARIANTS, available_month, compute_measures, dedupe_ratings, factor_scores,
                            grade_to_ordinal, latest_available, one_factor_loadings, percentile_rank,
-                           residualize, stock_code)
+                           residualize, stock_code, z_correlation)
 
 
 def P(s):
@@ -98,8 +98,16 @@ def test_grade_to_ordinal():
     # 商道融绿从低到高：D、C-、C、C+、B-、B、B+、A-、A、A+；"0"和空值不是等级
     assert grade_to_ordinal(sd, "sd").tolist()[:3] == [3, 5, 9]
     assert grade_to_ordinal(sd, "sd").iloc[3:].isna().all()
-    ml = grade_to_ordinal(pd.Series(["CC", "CCC", "B-", "BB+", "BBB-", "AA+"]), "ml")
-    assert ml.is_monotonic_increasing and ml.is_unique
+    # 完整映射表逐项断言，漏掉或错插一个等级都会失败
+    sd_all = ["D", "C-", "C", "C+", "B-", "B", "B+", "A-", "A", "A+"]
+    assert grade_to_ordinal(pd.Series(sd_all), "sd").tolist() == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    # 盟浪从低到高20级：D=1、C=2、CC=3、CCC=4、B-=5、B=6、B+=7、BB-=8、BB=9、BB+=10、
+    # BBB-=11、BBB=12、BBB+=13、A-=14、A=15、A+=16、AA-=17、AA=18、AA+=19、AAA=20
+    ml_expected = {"D": 1, "C": 2, "CC": 3, "CCC": 4, "B-": 5, "B": 6, "B+": 7, "BB-": 8, "BB": 9, "BB+": 10,
+                   "BBB-": 11, "BBB": 12, "BBB+": 13, "A-": 14, "A": 15, "A+": 16, "AA-": 17, "AA": 18,
+                   "AA+": 19, "AAA": 20}
+    grades = pd.Series(list(ml_expected))
+    assert dict(zip(grades, grade_to_ordinal(grades, "ml"))) == ml_expected
 
 
 def test_stock_code():
@@ -124,14 +132,17 @@ def test_percentile_rank_uses_midpoint_and_average_ties():
 
 
 def test_residualize_removes_industry_and_size():
-    # 两个行业，行业内得分随市值每单位上升0.1，行业Y整体高0.5：控制行业和市值后残差为0
-    y = pd.Series([0.1, 0.2, 0.6, 0.7])
+    # 两个行业，y=行业截距+0.1×市值，X行业截距0.3、Y行业0.8：控制行业和市值后残差为0。
+    # 两个截距都不为0：回归漏掉一个行业又没有常数项（get_dummies加drop_first=True）时，
+    # 被漏掉的X行业截距被压成0，残差不为0，测试失败
+    y = pd.Series([0.4, 0.5, 0.9, 1.0])
     ind = pd.Series(["X", "X", "Y", "Y"])
     mcap = pd.Series([1.0, 2.0, 1.0, 2.0])
     assert np.allclose(residualize(y, ind, mcap), 0)
-    # 只有一个行业时就是对市值的一元回归：y=.125,.625,.375,.875，x=1..4，
-    # 斜率=Σ(x−2.5)(y−0.5)/Σ(x−2.5)²=1.0/5=0.2，残差=−.075,.225,−.225,.075
-    res = residualize(pd.Series([.125, .625, .375, .875]), pd.Series(["X"] * 4), pd.Series([1.0, 2, 3, 4]))
+    # 只有一个行业时就是带截距的一元回归：y=.425,.925,.675,1.175，x=1..4，ȳ=0.8，
+    # 斜率=Σ(x−2.5)(y−0.8)/Σ(x−2.5)²=1.0/5=0.2，截距0.8−0.2×2.5=0.3，残差=−.075,.225,−.225,.075。
+    # 截距0.3不为0：没有行业哑变量也没有常数项时，过原点回归的残差不同，测试失败
+    res = residualize(pd.Series([.425, .925, .675, 1.175]), pd.Series(["X"] * 4), pd.Series([1.0, 2, 3, 4]))
     assert np.allclose(res, [-.075, .225, -.225, .075])
 
 
@@ -196,3 +207,51 @@ def test_measures_within_common_sample_hand_calculated():
     # 辅助二：只要求在共同有效样本内有值
     assert m.loc[list("abcd"), ["esg_consensus_fm", "div_fm"]].notna().all().all()
     assert m.loc["e", ["esg_consensus_fm", "div_fm"]].isna().all()
+
+
+def test_single_factor_measures_end_to_end_hand_calculated():
+    """3只股票、3家机构，从原始得分算到辅助二的共识和分歧。
+
+    百分位(名次−0.5)/3：A得分10、20、30，名次1、2、3，百分位1/6、1/2、5/6；
+    B得分1、1、2，名次1.5、1.5、3，百分位1/3、1/3、5/6；C得分2、1、3，名次2、1、3，百分位1/2、1/6、5/6。
+    逆正态：Φ⁻¹(5/6)=a=0.967422，Φ⁻¹(1/3)=−0.430727，Φ⁻¹(1/2)=0，
+    zA=(−a,0,a)，zB=(−.430727,−.430727,a)，zC=(0,−a,a)。
+    相关：去均值后zA∝(−1,0,1)，zB∝(−1,−1,2)，zC∝(0,−1,1)，
+    corr(A,B)=3/√12=√3/2，corr(A,C)=1/2，corr(B,C)=3/√12=√3/2。
+    第一主成分：特征值2.5，载荷λ=(√3/2,1,√3/2)（验证：R·λ=2.5λ，Σλ²=2.5）。
+    ψ=1−λ²=(.25,0,.25)，B的ψ取下限PSI_FLOOR=0.05。
+    λ/ψ=(3.464102,20,3.464102)，Σλ²/ψ=3+20+3=26。
+    第1只：Σ(λ/ψ)z=3.464102×(−a)+20×(−.430727)=−11.965793，共识=−0.460223；
+      残差z−λc=−.568857、.029495、.398565，Σ残差²/ψ=1.947207，除以3开方=0.805648。
+    第2只与第1只对称，共识和分歧相同。
+    第3只：Σ(λ/ψ)z=(3.464102×2+20)×a=26.050925，共识=1.001959；
+      残差.099700、−.034537、.099700，除以3开方=0.185631。
+    """
+    pit = []
+    for code, a, b, c in [("s1", 10, 1, 2), ("s2", 20, 1, 1), ("s3", 30, 2, 3)]:
+        pit += [(P("2022-01"), "hz", code, float(a)), (P("2022-01"), "wind", code, float(b)),
+                (P("2022-01"), "sd", code, float(c))]
+    pit = pd.DataFrame(pit, columns=["month", "agency", "code", "score"])
+    pool = pd.DataFrame({"month": P("2022-01"), "code": ["s1", "s2", "s3"], "industry": "X",
+                         "ln_mcap": [1.0, 2.0, 4.0]})
+    m = compute_measures(pit, pool, min_agencies=3).set_index("code")
+    assert m.loc["s1", "esg_consensus_fm"] == pytest.approx(-0.460223, abs=1e-6)
+    assert m.loc["s2", "esg_consensus_fm"] == pytest.approx(-0.460223, abs=1e-6)
+    assert m.loc["s3", "esg_consensus_fm"] == pytest.approx(1.001959, abs=1e-6)
+    assert m.loc["s1", "div_fm"] == pytest.approx(0.805648, abs=1e-6)
+    assert m.loc["s2", "div_fm"] == pytest.approx(0.805648, abs=1e-6)
+    assert m.loc["s3", "div_fm"] == pytest.approx(0.185631, abs=1e-6)
+
+
+def test_z_correlation_uses_inverse_normal_not_percentiles():
+    """4只股票时z和百分位的相关不同，用来区分两种算法（3只股票时两者恰好相同）。
+
+    百分位(名次−0.5)/4=1/8、3/8、5/8、7/8，z=−c、−d、d、c，c=Φ⁻¹(7/8)=1.150349，d=Φ⁻¹(5/8)=0.318639。
+    A名次1、2、3、4，B名次2、1、3、4：Σz_A z_B=2cd+c²+d²，Σz²=2c²+2d²，相关=2.157926/2.849668=0.757255。
+    若误用百分位：去均值后(−3,−1,1,3)与(−1,−3,1,3)，相关16/20=0.8。
+    """
+    pct = pd.DataFrame({"A": [1, 3, 5, 7], "B": [3, 1, 5, 7]}) / 8
+    z, corr = z_correlation(pct)
+    assert z.loc[3, "A"] == pytest.approx(1.150349, abs=1e-6)
+    assert corr[0, 1] == pytest.approx(0.757255, abs=1e-6)
+    assert corr[0, 0] == corr[1, 1] == 1.0

@@ -225,6 +225,17 @@ def factor_scores(z: pd.DataFrame, lam: np.ndarray) -> tuple[pd.Series, pd.Serie
     return pd.Series(consensus, index=z.index), pd.Series(disagreement, index=z.index)
 
 
+def z_correlation(pct: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray]:
+    """百分位做逆正态变换得z，返回z和各机构z的两两相关矩阵。
+
+    每对只用两家都有评级的股票；算不出的相关记为0，对角线为1。
+    """
+    z = pct.apply(norm.ppf)
+    corr = z.corr().fillna(0).to_numpy(copy=True)
+    np.fill_diagonal(corr, 1.0)
+    return z, corr
+
+
 def month_measures(scores: pd.DataFrame, cov: pd.DataFrame, min_agencies: int) -> pd.DataFrame:
     """一个月末的度量。scores：股票×机构的原始得分；cov：同一索引的industry、ln_mcap。"""
     n = scores.notna().sum(axis=1)
@@ -237,9 +248,7 @@ def month_measures(scores: pd.DataFrame, cov: pd.DataFrame, min_agencies: int) -
     resid = pct.apply(lambda col: residualize(col, cov.loc[pct.index, "industry"], cov.loc[pct.index, "ln_mcap"]))
     out["div_resid"] = resid.std(axis=1, ddof=1).where(resid.notna().sum(axis=1) >= min_agencies)
 
-    z = pct.apply(norm.ppf)
-    corr = z.corr().fillna(0).to_numpy(copy=True)
-    np.fill_diagonal(corr, 1.0)
+    z, corr = z_correlation(pct)
     consensus, disagreement = factor_scores(z, one_factor_loadings(corr))
     out["esg_consensus_fm"] = consensus
     out["div_fm"] = disagreement
