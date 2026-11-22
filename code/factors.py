@@ -1,4 +1,4 @@
-"""计算月度因子、下月收益和交易状态的函数，供build_panel.py调用，也便于单元测试。
+"""计算月度因子、下月收益、建仓后各月收益和交易状态的函数，供build_panel.py调用，也便于单元测试。
 
 时点约定：调仓日t是每月最后一个交易日，在t收盘时形成信号并按收盘价调仓，持有到下一个月末。
 - 价格类信息（收益、波动率、换手率、市值）可以用到t当天的收盘数据。
@@ -13,6 +13,9 @@ from common import to_ns
 
 # 创业板注册制改革后涨跌幅限制放宽到20%的首个交易日
 CHINEXT_REFORM = pd.Timestamp("2020-08-24")
+
+# 衰减分析看建仓后第1至6个月各月的单月收益
+HORIZON_MONTHS = 6
 
 
 def month_end_calendar(trading_days) -> pd.DatetimeIndex:
@@ -60,6 +63,14 @@ def stock_monthly(daily: pd.DataFrame, month_ends: pd.DatetimeIndex) -> pd.DataF
     out["rev_1m"] = wealth / wealth.shift(1) - 1
     out["mom_12_1"] = wealth.shift(1) / wealth.shift(12) - 1
     out["ret_next"] = wealth.shift(-1) / wealth - 1
+    # 建仓后第j个月的单月收益，供衰减分析；第j个月开始时已经退市的，单月收益缺失。
+    # 退市当月与ret_next一样算到最后一个交易日。ret_3m是到三个月后的累计收益，
+    # 中途退市的算到退市为止，此后视为持有现金
+    month_start = pd.Series(month_ends, index=month_ends)
+    for j in range(1, HORIZON_MONTHS + 1):
+        ret_j = wealth.shift(-j) / wealth.shift(-(j - 1)) - 1
+        out[f"ret_m{j}"] = ret_j.where(month_start.shift(-(j - 1)) <= last_day)
+    out["ret_3m"] = wealth.shift(-3) / wealth - 1
 
     # 波动率和换手率只用正常交易的日子，至少要有15天
     trading = d[d["tradestatus"] == 1]

@@ -22,6 +22,7 @@ import pyarrow.parquet as pq
 from common import END_DATE, PROCESSED, RAW, to_ns
 
 DAILY_DIR = RAW / "baostock" / "daily"
+EXT_DIR = RAW / "baostock" / "daily_ext_20260131"  # 第二批日线，补到2026年1月末，见fetch_prices.py
 FIN_DIR = RAW / "baostock" / "financials"
 # 退市股票的最后一行行情与退市日期最多差1天，留出几天余量
 END_TOLERANCE_DAYS = 5
@@ -107,12 +108,15 @@ def benchmark_problems(bench: pd.DataFrame, total_raw: pd.DataFrame) -> list[str
 
 
 def load_daily_summary() -> pd.DataFrame:
+    """每只股票一行：两批日线文件里出现的代码和最后日期，两批合起来算。"""
     rows = []
-    for path in sorted(DAILY_DIR.glob("*.parquet")):
+    for path in sorted(DAILY_DIR.glob("*.parquet")) + sorted(EXT_DIR.glob("*.parquet")):
         t = pq.read_table(path, columns=["code", "date"]).to_pandas()
         rows.append({"file": path.stem, "codes": set(t["code"].astype(str)),
                      "last": t["date"].max() if len(t) else pd.NaT})
-    return pd.DataFrame(rows)
+    rows = pd.DataFrame(rows)
+    return rows.groupby("file", as_index=False).agg(codes=("codes", lambda s: set().union(*s)),
+                                                     last=("last", "max"))
 
 
 def run_checks(panel: pd.DataFrame, bench: pd.DataFrame, skip_financials: bool = False):

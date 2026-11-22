@@ -1,5 +1,8 @@
 """把逐只股票的日线文件合并成一张带类型的长表，供计算因子和收益使用。
 
+日线分两批取得（见fetch_prices.py）：daily/到2025-12-31，daily_ext_20260131/补到2026年1月末。
+两批合在一起，同一股票同一天出现两次就报错。
+
 BaoStock返回的字段都是字符串，停牌日的换手率是空字符串。这里统一转成数值：
 - ret：日收益率，等于涨跌幅除以100。停牌日为0。
 - turn：换手率（%），停牌日为缺失值。
@@ -33,7 +36,8 @@ def load_one(path) -> pd.DataFrame:
 
 
 def main():
-    paths = sorted((RAW / "baostock" / "daily").glob("*.parquet"))
+    paths = sorted((RAW / "baostock" / "daily").glob("*.parquet")) + \
+        sorted((RAW / "baostock" / "daily_ext_20260131").glob("*.parquet"))
     daily = pd.concat([load_one(p) for p in paths], ignore_index=True)
     daily = daily.sort_values(["code", "date"], ignore_index=True)
 

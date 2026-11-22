@@ -14,11 +14,11 @@ BaoStock的名单更新日与中证指数公司的正式调整日可能相差几
 import baostock as bs
 import pandas as pd
 
-from common import RAW, baostock_session, bs_query_retry, progress_tag
+from common import END_DATE, RAW, baostock_session, bs_query_retry, progress_tag
 
 # 从2017年12月末开始，覆盖2018年1月的第一次调仓
 FIRST_DAY = "2017-12-01"
-LAST_DAY = "2025-12-31"
+LAST_DAY = END_DATE
 INDEXES = [("沪深300", bs.query_hs300_stocks, 300), ("中证500", bs.query_zz500_stocks, 500)]
 
 

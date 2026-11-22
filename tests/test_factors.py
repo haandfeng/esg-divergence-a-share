@@ -111,6 +111,41 @@ def test_delisted_stock_return_runs_to_last_trading_day():
     assert out.index[-1] == t
 
 
+def test_monthly_returns_after_entry_and_three_month_cumulative():
+    df = make_daily(DAYS)
+    # 只在每个月最后一个交易日有收益，第k个月末的收益为0.01*(k+1)
+    month_ret = {me: 0.01 * (k + 1) for k, me in enumerate(MONTH_ENDS)}
+    df["ret"] = df["date"].map(month_ret).fillna(0.0)
+    out = stock_monthly(df, MONTH_ENDS)
+    k = 10
+    t = MONTH_ENDS[k]
+    # 建仓后第j个月的单月收益是第k+j个月末那天的收益：0.01*(k+j+1)
+    for j in range(1, 7):
+        assert out.loc[t, f"ret_m{j}"] == pytest.approx(0.01 * (k + j + 1))
+    assert out.loc[t, "ret_m1"] == pytest.approx(out.loc[t, "ret_next"])
+    # 三个月累计：1.12 × 1.13 × 1.14 − 1
+    assert out.loc[t, "ret_3m"] == pytest.approx(1.12 * 1.13 * 1.14 - 1)
+    # 数据末尾：倒数第三个月末还有第3个月，没有第4个月
+    assert not np.isnan(out.loc[MONTH_ENDS[-4], "ret_m3"])
+    assert np.isnan(out.loc[MONTH_ENDS[-3], "ret_m3"]) and np.isnan(out.loc[MONTH_ENDS[-3], "ret_3m"])
+    assert np.isnan(out.loc[MONTH_ENDS[-4], "ret_m4"])
+
+
+def test_returns_after_entry_when_stock_delists_during_holding():
+    last = pd.Timestamp("2020-06-15")
+    df = make_daily(DAYS[DAYS <= last], ret=0.0)
+    df.loc[(df["date"] > pd.Timestamp("2020-05-29")) & (df["date"] <= last), "ret"] = 0.01
+    out = stock_monthly(df, MONTH_ENDS)
+    t = pd.Timestamp("2020-04-30")
+    n = ((DAYS > pd.Timestamp("2020-05-29")) & (DAYS <= last)).sum()
+    # 与ret_next相同：退市当月的收益算到最后一个交易日
+    assert out.loc[t, "ret_m1"] == pytest.approx(0.0)
+    assert out.loc[t, "ret_m2"] == pytest.approx(1.01 ** n - 1)
+    # 退市以后的月份已不持有这只股票，单月收益缺失；累计收益到退市为止
+    assert np.isnan(out.loc[t, "ret_m3"])
+    assert out.loc[t, "ret_3m"] == pytest.approx(1.01 ** n - 1)
+
+
 def test_limit_ratio_by_board_and_date():
     codes = pd.Series(["sh.600000", "sh.600000", "sz.300750", "sz.300750", "sh.688981", "sz.301000"])
     dates = pd.Series(pd.to_datetime(["2019-05-31", "2019-05-31", "2020-08-21", "2020-08-24",

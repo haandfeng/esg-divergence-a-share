@@ -1,6 +1,11 @@
 """取股票日行情，用来计算收益、动量、波动率、换手率、市值和估值类因子。
 
-对历史上进入过中证800的每只股票，取2016年至2025年的不复权日线。主要字段：
+对历史上进入过中证800的每只股票，取2016年至2026年1月的不复权日线。分两批：
+- 第一批（2026-11-07取得）取2016年至2025-12-31，存在daily/。
+- 第二批（2026-11-22）补到END_DATE，存在daily_ext_20260131/，不改第一批的文件：第一批在2025-12-31
+  还有行情的股票从2026-01-01补起，第一批没有文件的新成分股取全部历史，第一批里更早结束的退市股不补。
+  全量重取每只约15秒，只补一个月不到1秒。build_daily.py把两批合起来。
+主要字段：
 - pctChg：当日涨跌幅（%）。除权除息日交易所会调低前收盘价，所以涨跌幅已经包含分红和送股的影响，
   可以直接连乘成一段时间的收益。已用浦发银行2018-07-13每股派息0.1元核对。
 - turn：换手率（%）；tradestatus：1为正常交易，0为停牌；isST：1为ST股。
@@ -12,9 +17,9 @@
 股票的上市状态和退市日期来自BaoStock证券基本资料，存为data/raw/baostock/stock_basic.csv。
 
 每只股票存一个文件，已存在的会跳过，中断后重跑即可续取。
---recheck会先校验已有文件，把不合格的移到data/raw/baostock/daily_bad/<日期>/，再重新取数。
+--recheck会先校验第二批已有的文件，把不合格的移到data/raw/baostock/daily_bad/<日期>/，再重新取数。
 
-输出：data/raw/baostock/daily/<代码>.parquet
+输出：data/raw/baostock/daily_ext_20260131/<代码>.parquet（第一批在daily/<代码>.parquet）
 运行：uv run python code/fetch_prices.py [--recheck]
 """
 import argparse
@@ -29,6 +34,9 @@ from common import END_DATE, RAW, START_DATE, baostock_session, bs_query_retry, 
 FIELDS = ("date,code,open,high,low,close,preclose,volume,amount,turn,"
           "tradestatus,pctChg,peTTM,pbMRQ,psTTM,pcfNcfTTM,isST")
 DAILY_DIR = RAW / "baostock" / "daily"
+EXT_DIR = RAW / "baostock" / "daily_ext_20260131"
+# 第一批取数的截止日
+FIRST_BATCH_END = "2025-12-31"
 
 
 def check_basic(df: pd.DataFrame):
@@ -66,14 +74,30 @@ def check_daily(df: pd.DataFrame, code: str, out_date: str, last_day: str):
     return None
 
 
+def extension_start(first_batch_last: str | None) -> str | None:
+    """第二批从哪天开始取；first_batch_last是第一批文件的最后日期，没有文件为None。返回None表示不补。"""
+    if first_batch_last is None:
+        return START_DATE
+    if first_batch_last < FIRST_BATCH_END:
+        return None
+    return (pd.Timestamp(first_batch_last) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+
+
+def check_extension(df: pd.DataFrame, code: str, out_date: str, last_day: str):
+    """校验第二批的日线。补取区间内退市、没有行情的股票允许为空，其余同check_daily。"""
+    if df.empty and out_date and out_date <= END_DATE:
+        return None
+    return check_daily(df, code, out_date, last_day)
+
+
 def recheck(basic: pd.DataFrame, last_day: str) -> list[str]:
-    """校验已有文件，把不合格的移到隔离目录，返回这些股票代码。"""
+    """校验第二批已有的文件，把不合格的移到隔离目录，返回这些股票代码。"""
     bad_dir = RAW / "baostock" / "daily_bad" / datetime.date.today().isoformat()
     bad = []
-    for path in sorted(DAILY_DIR.glob("*.parquet")):
+    for path in sorted(EXT_DIR.glob("*.parquet")):
         code = path.stem
         df = pd.read_parquet(path, columns=["date", "code"])
-        problem = check_daily(df, code, basic["outDate"].get(code, ""), last_day)
+        problem = check_extension(df, code, basic["outDate"].get(code, ""), last_day)
         if problem:
             bad_dir.mkdir(parents=True, exist_ok=True)
             shutil.move(path, bad_dir / path.name)
@@ -89,7 +113,7 @@ def main():
 
     constituents = pd.read_csv(RAW / "baostock" / "constituents.csv", usecols=["code"])
     codes = sorted(constituents["code"].unique())
-    DAILY_DIR.mkdir(parents=True, exist_ok=True)
+    EXT_DIR.mkdir(parents=True, exist_ok=True)
     last_day = last_trading_day()
 
     with baostock_session():
@@ -97,16 +121,21 @@ def main():
         if args.recheck:
             print(f"校验已有文件：{len(recheck(basic, last_day))}个不合格", flush=True)
         for i, code in enumerate(codes, 1):
-            out = DAILY_DIR / f"{code}.parquet"
+            out = EXT_DIR / f"{code}.parquet"
+            first = DAILY_DIR / f"{code}.parquet"
             if out.exists():
+                continue
+            start = extension_start(pd.read_parquet(first, columns=["date"])["date"].max()
+                                    if first.exists() else None)
+            if start is None:
                 continue
             out_date = basic["outDate"].get(code, "")
             df = bs_query_retry(bs.query_history_k_data_plus, code, FIELDS,
-                                start_date=START_DATE, end_date=END_DATE,
+                                start_date=start, end_date=END_DATE,
                                 frequency="d", adjustflag="3",
-                                check=lambda d: check_daily(d, code, out_date, last_day))
+                                check=lambda d: check_extension(d, code, out_date, last_day))
             df.to_parquet(out, index=False)
-            print(f"{i}/{len(codes)} {code} {len(df)}行 {progress_tag()}", flush=True)
+            print(f"{i}/{len(codes)} {code} 自{start}起{len(df)}行 {progress_tag()}", flush=True)
 
 
 if __name__ == "__main__":

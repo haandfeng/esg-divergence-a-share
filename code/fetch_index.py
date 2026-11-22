@@ -17,12 +17,17 @@ from common import END_DATE, RAW, START_DATE, baostock_session, bs_query_retry
 
 
 def check_index(df: pd.DataFrame):
-    """中证800价格指数日线：只含sh.000906，日期不重复，覆盖START_DATE后第一周到END_DATE。"""
+    """中证800价格指数日线：只含sh.000906，日期不重复，从START_DATE后第一周覆盖到END_DATE前一周内。
+
+    END_DATE可能是周末，最后一个交易日因此可以早于它几天。
+    """
     if df.empty or (df["code"] != "sh.000906").any() or not df["date"].is_unique:
         return "没有数据、混入其他代码或日期重复"
     first, last = df["date"].min(), df["date"].max()
-    if first > (pd.Timestamp(START_DATE) + pd.Timedelta(days=7)).strftime("%Y-%m-%d") or last != END_DATE:
-        return f"数据为{first}至{last}，应从{START_DATE}后第一个交易日到{END_DATE}"
+    week_after_start = (pd.Timestamp(START_DATE) + pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    week_before_end = (pd.Timestamp(END_DATE) - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    if first > week_after_start or not week_before_end < last <= END_DATE:
+        return f"数据为{first}至{last}，应从{START_DATE}后第一个交易日到{END_DATE}前最后一个交易日"
     return None
 
 

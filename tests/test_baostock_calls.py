@@ -10,7 +10,7 @@ import pandas as pd
 from fetch_constituents import check_calendar, check_members
 from fetch_index import check_index
 from fetch_industry import check_industry
-from fetch_prices import check_basic
+from fetch_prices import check_basic, check_extension, extension_start
 
 CODE = Path(__file__).resolve().parent.parent / "code"
 
@@ -59,7 +59,26 @@ def test_fetch_checks():
     assert check_basic(pd.DataFrame({"code": [f"sz.{i:06d}" for i in range(5000)]})) is None
     assert check_basic(market) is not None
 
-    index = pd.DataFrame({"code": "sh.000906", "date": ["2016-01-04", "2020-06-01", "2025-12-31"]})
+    # END_DATE为2026-01-31（星期六），最后一个交易日是2026-01-30；止于2025-12-31说明没取到1月
+    index = pd.DataFrame({"code": "sh.000906", "date": ["2016-01-04", "2020-06-01", "2026-01-30"]})
     assert check_index(index) is None
+    assert check_index(index.assign(date=["2016-01-04", "2020-06-01", "2025-12-31"])) is not None
     assert check_index(index.iloc[:2]) is not None
     assert check_index(index.assign(code=["sh.000906", "sh.000300", "sh.000906"])) is not None
+
+
+def test_extension_fetches_only_after_first_batch():
+    # 第一批取到2025-12-31；那天还有行情的股票从2026-01-01补起，没有文件的新成分股取全部历史
+    assert extension_start("2025-12-31") == "2026-01-01"
+    assert extension_start(None) == "2016-01-01"
+    # 第一批里已经止于2025-12-31之前的是退市股，不再补
+    assert extension_start("2023-05-10") is None
+
+
+def test_extension_check_allows_empty_only_for_stocks_delisted_in_window():
+    empty = pd.DataFrame({"code": pd.Series(dtype=str), "date": pd.Series(dtype=str)})
+    assert check_extension(empty, "sh.600000", "2026-01-15", "2026-01-30") is None
+    assert check_extension(empty, "sh.600000", "", "2026-01-30") is not None
+    jan = pd.DataFrame({"code": "sh.600000", "date": ["2026-01-05", "2026-01-30"]})
+    assert check_extension(jan, "sh.600000", "", "2026-01-30") is None
+    assert check_extension(jan.iloc[:1], "sh.600000", "", "2026-01-30") is not None

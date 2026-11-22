@@ -10,7 +10,7 @@ from datetime import datetime
 
 import pandas as pd
 
-from common import PROCESSED, RAW, ROOT
+from common import END_DATE, PROCESSED, RAW, ROOT
 from esg import FILES
 
 BS = RAW / "baostock"
@@ -36,7 +36,8 @@ def raw_rows() -> list[tuple[str, str, str]]:
     n_codes, n_months = cons["code"].nunique(), cons["month_end"].nunique()
     rows = [
         ("历史成分", f"{n_months}个月末，{cons['month_end'].min()}至{cons['month_end'].max()}", "—"),
-        ("日行情", str(count_files(BS / "daily", ".parquet")), str(n_codes)),
+        ("日行情", str(len({f.stem for d in ("daily", "daily_ext_20260131") for f in (BS / d).glob("*.parquet")})),
+         str(n_codes)),
         ("行业", str(count_files(BS / "industry", ".csv")), str(n_months)),
         ("季度财报：利润表", str(count_files(BS / "financials" / "profit", ".parquet")), str(n_codes)),
         ("季度财报：资产负债表", str(count_files(BS / "financials" / "balance", ".parquet")), str(n_codes)),
@@ -47,7 +48,7 @@ def raw_rows() -> list[tuple[str, str, str]]:
             rows.append((name, "缺失", "1个文件"))
             continue
         df = pd.read_parquet(path) if path.suffix == ".parquet" else pd.read_csv(path, encoding="utf-8-sig")
-        rows.append((name, f"至{pd.to_datetime(df[date_col]).max():%Y-%m-%d}", "至2025-12-31"))
+        rows.append((name, f"至{pd.to_datetime(df[date_col]).max():%Y-%m-%d}", f"至{END_DATE}前最后一个交易日"))
     found = [fname for fname, _ in FILES.values() if (ESG_DIR / fname).exists()]
     rows.append(("ESG年度评级", f"{len(found)}家机构的文件", f"{len(FILES)}家"))
     return rows

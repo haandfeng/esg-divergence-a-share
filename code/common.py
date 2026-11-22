@@ -38,9 +38,10 @@ ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
 PROCESSED = ROOT / "data" / "processed"
 
-# 行情从2016年起取，比样本期多出两年，留给动量、波动率等需要回看历史的因子
+# 行情从2016年起取，比样本期多出两年，留给动量、波动率等需要回看历史的因子；
+# 取到2026年1月末，使2025年10月末建仓的三个月持有期和2025年12月的下月收益都有数据
 START_DATE = "2016-01-01"
-END_DATE = "2025-12-31"
+END_DATE = "2026-01-31"
 
 
 def to_ns(values):
