@@ -25,7 +25,8 @@ from common import PROCESSED, ROOT
 from dataset import available_factors, common_sample, load_months
 from factor_tests import ic_summary, monthly_ic, nw_mean_t, quintile_returns
 from factors import stock_monthly
-from models import LABEL, RIDGE_GRID, SEEDS, XGB_FIXED, XGB_GRID, fit_ridge, fit_xgb, predict, tune
+from models import (LABEL, RIDGE_GRID, SEEDS, TUNE_TRAIN, TUNE_VALID, XGB_FIXED, XGB_GRID, fit_ridge, fit_xgb,
+                    predict, tune)
 from run_factor_tests import NAMES, to_markdown
 
 OUT_DIR = ROOT / "results" / "backtest"
@@ -41,7 +42,7 @@ def evaluate(scores: pd.DataFrame, sample: pd.DataFrame, bench: pd.Series) -> di
     """一个信息集的样本外评价，只用预测得分，任何模型都适用。
 
     scores：month_end、code、score，覆盖样本外期共同有效样本的全部股票月份。
-    返回组合月度收益、调仓明细、持仓、扣费后绩效、秩IC序列和五分组月度收益。
+    返回组合月度收益、调仓明细、持仓、扣费后绩效、秩IC序列、五分组月度收益，以及合并了can_buy的全部预测得分。
     """
     returns = sample[["month_end", "code", "ret_next"]]
     scores = scores.merge(sample[["month_end", "code", "can_buy", "ret_next"]], on=["month_end", "code"])
@@ -54,6 +55,7 @@ def evaluate(scores: pd.DataFrame, sample: pd.DataFrame, bench: pd.Series) -> di
         "metrics": performance(port, bench),
         "ic": monthly_ic(scores, "score"),
         "quintiles": quintile_returns(scores, "score", excess=False),
+        "scores": scores,
     }
 
 
@@ -73,11 +75,14 @@ def trade_status(keys: pd.DataFrame, calendar: pd.DatetimeIndex) -> pd.DataFrame
     return keys[["month_end", "code"]].drop_duplicates().merge(status, on=["month_end", "code"], how="left")
 
 
-def run_comparison(df: pd.DataFrame, traditional: list[str], bench: pd.Series, chosen: dict | None = None) -> dict:
+def run_comparison(df: pd.DataFrame, traditional: list[str], bench: pd.Series, chosen: dict | None = None,
+                   first_test: str = FIRST_TEST, tune_train=TUNE_TRAIN, tune_valid=TUNE_VALID) -> dict:
     """一个评级口径下三种模型、三类信息集的样本外对照，从共同有效样本到每个组合的评价。
 
     df：load_months的月度面板，评级变量放在esg_level、esg_div、ok三列（稳健性检验换口径时先把这三列换掉）。
     chosen：{(模型, 信息集): 超参数}。为None时在验证期调参（models.tune）；给定时直接沿用，不调参。
+    first_test、tune_train、tune_valid：样本外期的首月和调参的训练段、验证段，默认是ADR 0003的设定，
+    只有补充分析（ADR 0004）改动它们。
     返回sample（共同有效样本）、results（每个模型和信息集的evaluate结果）、directions（等权打分各次重训的因子方向）、
     coefs（Ridge各次重训的系数）、tuning（调参时才有，否则为None）和picked（实际用到的超参数）。
     """
@@ -93,7 +98,7 @@ def run_comparison(df: pd.DataFrame, traditional: list[str], bench: pd.Series, c
         specs = {"等权打分": (fit_equal_weight, predict_equal_weight)}
         for model, (fit, grid) in TUNED.items():
             if chosen is None:
-                best, table = tune(ranked, features, fit, predict, grid)
+                best, table = tune(ranked, features, fit, predict, grid, train=tune_train, valid=tune_valid)
                 tuning.append(table.assign(选中=[g == best for g in grid]).assign(模型=model, 信息集=name))
             else:
                 best = chosen[model, name]
@@ -101,7 +106,7 @@ def run_comparison(df: pd.DataFrame, traditional: list[str], bench: pd.Series, c
             specs[model] = (partial(fit, **best), predict)
         for model, (fit, pred) in specs.items():
             print(f"{model}，{name}")
-            scores, windows = walk_forward(ranked, features, fit, pred, FIRST_TEST, LAST_TEST)
+            scores, windows = walk_forward(ranked, features, fit, pred, first_test, LAST_TEST)
             results[model, name] = evaluate(scores, sample, bench)
             for w in windows.itertuples():
                 info = {"信息集": name, "重训年份": w.year, "训练期": f"{w.train_first:%Y-%m}至{w.train_last:%Y-%m}",
