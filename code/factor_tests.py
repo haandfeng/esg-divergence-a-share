@@ -78,12 +78,11 @@ def quintile_returns(df: pd.DataFrame, factor: str, label: str = "ret_next", n: 
     return out
 
 
-def fama_macbeth(df: pd.DataFrame, xs: list[str], label: str = "ret_next", industry: str | None = None,
-                 min_obs: int = 100) -> pd.DataFrame:
-    """Fama-MacBeth回归：每月做一次截面回归，系数取时间序列均值，t值经Newey-West调整。
+def fama_macbeth_coefs(df: pd.DataFrame, xs: list[str], label: str = "ret_next", industry: str | None = None,
+                       min_obs: int = 100) -> pd.DataFrame:
+    """Fama-MacBeth回归的第一步：每月一次截面回归，返回各月的斜率，行为月末，列为自变量。
 
-    自变量每月先缩尾、标准化，所以系数可以理解为因子变动一个标准差对应的下月收益差异。
-    industry不为空时加入行业哑变量，但不报告它们的系数。
+    自变量每月先缩尾、标准化；industry不为空时加入行业哑变量，不返回它们的系数。
     """
     coefs = {}
     for month_end, g in df.groupby("month_end"):
@@ -95,7 +94,17 @@ def fama_macbeth(df: pd.DataFrame, xs: list[str], label: str = "ret_next", indus
             X = X.join(pd.get_dummies(g[industry], drop_first=True, dtype=float))
         res = sm.OLS(g[label].astype(float), sm.add_constant(X)).fit()
         coefs[month_end] = res.params[xs]
-    coefs = pd.DataFrame(coefs).T
+    return pd.DataFrame(coefs).T
+
+
+def fama_macbeth(df: pd.DataFrame, xs: list[str], label: str = "ret_next", industry: str | None = None,
+                 min_obs: int = 100) -> pd.DataFrame:
+    """Fama-MacBeth回归：每月做一次截面回归，系数取时间序列均值，t值经Newey-West调整。
+
+    自变量每月先缩尾、标准化，所以系数可以理解为因子变动一个标准差对应的下月收益差异。
+    industry不为空时加入行业哑变量，但不报告它们的系数。
+    """
+    coefs = fama_macbeth_coefs(df, xs, label, industry, min_obs)
     rows = []
     for x in xs:
         mean, t = nw_mean_t(coefs[x])

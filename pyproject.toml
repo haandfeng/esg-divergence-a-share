@@ -4,6 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
     "akshare>=1.20.35",
+    "arch>=9.0.0",
     "baostock>=0.9.4",
     "lightgbm>=4.7.0",
     "matplotlib>=3.11.2",
