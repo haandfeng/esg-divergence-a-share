@@ -3,6 +3,7 @@
 供run_single_signal.py调用，也便于单元测试。时点约定与实验四相同：建仓日为月末交易日，按收盘价建仓，
 持有到下一次建仓；持有期收益是建仓日到下一次建仓日的累计收益。
 """
+import numpy as np
 import pandas as pd
 
 DIRECTION_START = "2019-01"   # 方向规则的平均秩IC从2019年1月起累计
@@ -32,15 +33,44 @@ def choose_directions(ic: pd.Series, dates, horizon: int, flip_if: str, start: s
 
 TOP_FRAC = 0.2   # 分歧最低组、评分最高组买入20%；剔除分歧最高组剔除20%
 RULES = ("lowest", "drop_highest", "highest")
+WEIGHTINGS = ("equal", "signal", "mcap", "risk")   # 等权、按信号、按市值、按风险加权，见ADR 0008“加权方式对照”
 
 
-def signal_weights(df: pd.DataFrame, signal: str, rule: str, flipped: pd.Series, frac: float = TOP_FRAC
-                   ) -> pd.DataFrame:
-    """每个建仓日在可买入的股票（can_buy为真，即剔除月末涨停）中按一个信号选股，等权。
+def _weigh(chosen: pd.DataFrame, weighting: str) -> pd.DataFrame:
+    """组内权重。chosen按“偏好”从好到坏排好序（按信号加权时用这个顺序），返回code、weight，权重和为1。
+
+    equal：等权。signal：最好的一只为k，其次k−1，到最后一只为1，k为组内只数。mcap：与流通市值exp(ln_mcap)成正比。
+    risk：与20日波动率的倒数成正比，波动率缺失的不买入。
+    """
+    if weighting not in WEIGHTINGS:
+        raise ValueError(f"weighting只能是{WEIGHTINGS}")
+    if weighting == "risk":
+        chosen = chosen[chosen["vol_20d"].notna()]
+        if (chosen["vol_20d"] <= 0).any():
+            raise ValueError("有股票20日波动率不为正")
+    if chosen.empty:
+        raise ValueError("组内没有可以买入的股票")
+    if weighting == "equal":
+        raw = np.ones(len(chosen))
+    elif weighting == "signal":
+        raw = np.arange(len(chosen), 0, -1, dtype=float)
+    elif weighting == "mcap":
+        if chosen["ln_mcap"].isna().any():
+            raise ValueError("有股票缺流通市值")
+        raw = np.exp(chosen["ln_mcap"].to_numpy())
+    else:
+        raw = 1 / chosen["vol_20d"].to_numpy()
+    return pd.DataFrame({"code": chosen["code"].to_numpy(), "weight": raw / raw.sum()})
+
+
+def signal_weights(df: pd.DataFrame, signal: str, rule: str, flipped: pd.Series, frac: float = TOP_FRAC,
+                   weighting: str = "equal") -> pd.DataFrame:
+    """每个建仓日在可买入的股票（can_buy为真，即剔除月末涨停）中按一个信号选股，按weighting加权。
 
     rule："lowest"买信号最低的frac，"highest"买最高的frac，"drop_highest"剔除最高的frac、其余全买。
     flipped：以建仓日为索引，为真时该日方向反过来，即lowest改买最高、highest改买最低、drop_highest改为剔除最低。
     每边只数为可买入只数乘frac四舍五入，至少1只；信号相同时按代码排序，与backtest.select_portfolio一致。
+    选股与加权方式无关；按信号加权时“好的一端”就是方向规则偏好的一端，翻转时跟着翻。
     返回month_end、code、weight三列。
     """
     if rule not in RULES:
@@ -55,16 +85,19 @@ def signal_weights(df: pd.DataFrame, signal: str, rule: str, flipped: pd.Series,
         key = g[signal] if prefer_high else -g[signal]
         order = g.assign(_key=key).sort_values(["_key", "code"], ascending=[False, True])
         chosen = order.head(len(g) - n) if rule == "drop_highest" else order.head(n)
-        picks.append(pd.DataFrame({"month_end": m, "code": chosen["code"].to_numpy(), "weight": 1 / len(chosen)}))
-    return pd.concat(picks, ignore_index=True)
+        picks.append(_weigh(chosen, weighting).assign(month_end=m))
+    return pd.concat(picks, ignore_index=True)[["month_end", "code", "weight"]]
 
 
-def pool_weights(df: pd.DataFrame) -> pd.DataFrame:
-    """等权股票池：每个建仓日把可买入的股票（剔除月末涨停）全部等权买入。返回month_end、code、weight。"""
-    buy = df[df["can_buy"]]
-    n = buy.groupby("month_end")["code"].transform("size")
-    return pd.DataFrame({"month_end": buy["month_end"].to_numpy(), "code": buy["code"].to_numpy(),
-                         "weight": (1 / n).to_numpy()})
+def pool_weights(df: pd.DataFrame, weighting: str = "equal") -> pd.DataFrame:
+    """股票池：每个建仓日把可买入的股票（剔除月末涨停）全部买入，等权、按市值或按风险加权。
+
+    股票池没有可以排序的信号，不能按信号加权。返回month_end、code、weight。
+    """
+    if weighting == "signal":
+        raise ValueError("股票池不能按信号加权")
+    picks = [_weigh(g, weighting).assign(month_end=m) for m, g in df[df["can_buy"]].groupby("month_end")]
+    return pd.concat(picks, ignore_index=True)[["month_end", "code", "weight"]]
 
 
 def compound_returns(monthly: pd.DataFrame, keys: pd.DataFrame, horizon: int, calendar) -> pd.DataFrame:

@@ -88,3 +88,86 @@ def test_pool_buys_every_buyable_stock_equally_and_skips_limit_up():
     # 11只中a涨停，等权股票池买其余10只，各1/10；把涨停股算进去会是11只各1/11
     w = pool_weights(_one_date())
     assert _members(w) == (list("bcdefghijk"), [0.1])
+
+
+# ---- 加权方式对照（ADR 0008“加权方式对照”一节） ----
+
+NO = pd.Series({pd.Timestamp("2021-01-29"): False})
+
+
+def _weighted():
+    # 在_one_date上加流通市值和20日波动率：b至k的流通市值为1至10（ln_mcap取对数），波动率都是0.02
+    d = _one_date()
+    d["ln_mcap"] = np.log(np.r_[100.0, np.arange(1.0, 11.0)])
+    d["vol_20d"] = 0.02
+    return d
+
+
+def _w(out):
+    return out.set_index("code")["weight"].to_dict()
+
+
+def test_signal_weighting_is_linear_in_rank_from_the_good_end():
+    # 分歧最低组选b、c，好的一端是低信号：b排第一权重2，c为1，归一化后2/3、1/3。
+    # 方向翻转后买最高的j、k，好的一端变成高信号：k为2/3、j为1/3
+    d = _weighted()
+    assert _w(signal_weights(d, "sig", "lowest", NO, weighting="signal")) == pytest.approx({"b": 2 / 3, "c": 1 / 3})
+    assert _w(signal_weights(d, "sig", "lowest", ~NO, weighting="signal")) == pytest.approx({"k": 2 / 3, "j": 1 / 3})
+    # 评分最高组好的一端是高信号：k为2/3、j为1/3；翻转后买最低的b、c，b为2/3
+    assert _w(signal_weights(d, "sig", "highest", NO, weighting="signal")) == pytest.approx({"k": 2 / 3, "j": 1 / 3})
+    assert _w(signal_weights(d, "sig", "highest", ~NO, weighting="signal")) == pytest.approx({"b": 2 / 3, "c": 1 / 3})
+
+
+def test_signal_weighting_of_drop_highest_group():
+    # 剔除j、k后留b至i共8只，分歧低为好：b权重8、c为7……i为1，合计36。
+    # 翻转后剔除b、c，留d至k，好的一端是高分歧：k为8/36、d为1/36
+    d = _weighted()
+    w = _w(signal_weights(d, "sig", "drop_highest", NO, weighting="signal"))
+    assert w == pytest.approx({c: (8 - i) / 36 for i, c in enumerate("bcdefghi")})
+    w = _w(signal_weights(d, "sig", "drop_highest", ~NO, weighting="signal"))
+    assert w == pytest.approx({c: (i + 1) / 36 for i, c in enumerate("defghijk")})
+
+
+def test_mcap_weighting_is_proportional_to_float_market_cap():
+    # 分歧最低组b、c的流通市值为1、2：权重1/3、2/3。股票池b至k市值1至10，合计55：b为1/55、k为10/55；
+    # 涨停的a市值100最大，但不能买，不参与
+    d = _weighted()
+    assert _w(signal_weights(d, "sig", "lowest", NO, weighting="mcap")) == pytest.approx({"b": 1 / 3, "c": 2 / 3})
+    w = _w(pool_weights(d, weighting="mcap"))
+    assert w == pytest.approx({c: (i + 1) / 55 for i, c in enumerate("bcdefghijk")})
+
+
+def test_risk_weighting_is_inverse_volatility_and_skips_missing_volatility():
+    # b、c的波动率为0.01、0.03，倒数100和33.3，权重3/4、1/4。
+    # c的波动率缺失时不买入c，b独占：选股规则不变，组内只剩b
+    d = _weighted()
+    d.loc[d["code"] == "b", "vol_20d"] = 0.01
+    d.loc[d["code"] == "c", "vol_20d"] = 0.03
+    assert _w(signal_weights(d, "sig", "lowest", NO, weighting="risk")) == pytest.approx({"b": 0.75, "c": 0.25})
+    d.loc[d["code"] == "c", "vol_20d"] = np.nan
+    assert _w(signal_weights(d, "sig", "lowest", NO, weighting="risk")) == pytest.approx({"b": 1.0})
+    assert "c" not in _w(pool_weights(d, weighting="risk"))
+
+
+def test_weights_sum_to_one_for_every_rule_and_weighting():
+    d = _weighted()
+    d["vol_20d"] = np.linspace(0.01, 0.05, len(d))
+    for weighting in ("equal", "signal", "mcap", "risk"):
+        for rule in ("lowest", "drop_highest", "highest"):
+            for flipped in (NO, ~NO):
+                assert signal_weights(d, "sig", rule, flipped, weighting=weighting)["weight"].sum() == pytest.approx(1)
+    for weighting in ("equal", "mcap", "risk"):
+        assert pool_weights(d, weighting=weighting)["weight"].sum() == pytest.approx(1)
+
+
+def test_turnover_of_unequal_weights_uses_drifted_weights():
+    # 第一期目标x 3/4、y 1/4；x涨20%、y不变，漂移后x为0.9/1.15、y为0.25/1.15=0.2174。
+    # 第二期目标各1/2，买入y 0.5−0.2174=0.2826，单边换手率0.2826；若按上期目标权重算会是0.25
+    from run_single_signal import run_weights
+    m = pd.to_datetime(["2021-01-29", "2021-04-30"])
+    weights = pd.DataFrame({"month_end": m[[0, 0, 1, 1]], "code": ["x", "y", "x", "y"],
+                            "weight": [0.75, 0.25, 0.5, 0.5]})
+    sample = pd.DataFrame({"month_end": m[[0, 0, 1, 1]], "code": ["x", "y", "x", "y"],
+                           "ret_h": [0.2, 0.0, 0.0, 0.0]})
+    port = run_weights(weights, sample)["port"]
+    assert port["turnover"].tolist() == pytest.approx([1.0, 0.5 - 0.25 / 1.15])

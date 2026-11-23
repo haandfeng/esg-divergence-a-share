@@ -18,9 +18,16 @@
 - 多因子：重跑实验四（季度）和实验六（月度）里Ridge三类信息集的选股组合，与等权股票池同样比较；
   不做安慰剂和稳健性检验，不覆盖results/infoset/和results/monthly_infoset/。
 
-输出：results/single_signal/下的CSV和summary.md。
-运行：uv run python code/run_single_signal.py（先运行build_panel.py和build_ratings.py）
+加权方式对照（ADR 0008“加权方式对照”一节，看过等权结果后加做）：三个单信号组合另按信号、市值、风险加权，
+股票池另按市值、风险加权（single_signal.signal_weights、pool_weights的weighting参数）；按市值和按风险加权的组合
+与同样加权的股票池比较，按信号加权的与等权股票池比较，每种加权方式的三个组合为一族做Romano–Wolf校正。
+
+输出：results/single_signal/下的CSV和summary.md；加权方式对照写到results/single_signal/weighting/。
+运行：uv run python code/run_single_signal.py（先运行build_panel.py和build_ratings.py）；
+加权方式对照：uv run python code/run_single_signal.py --weighting（读等权的已提交结果做核对，要先运行前一条）
 """
+import sys
+
 import numpy as np
 import pandas as pd
 from scipy.stats import norm
@@ -57,8 +64,8 @@ TESTED = ["季度", "月度"]   # 年度只作描述
 def load_common() -> pd.DataFrame:
     """2019年1月至2025年12月每个月末的共同有效样本，加上ESG评分水平和评级分歧的行业规模中性值。"""
     panel = pd.read_parquet(PROCESSED / "monthly_panel.parquet",
-                            columns=["month_end", "code", "sample", "can_buy", "industry", "ln_mcap", "ret_next",
-                                     "ret_3m"])
+                            columns=["month_end", "code", "sample", "can_buy", "industry", "ln_mcap", "vol_20d",
+                                     "ret_next", "ret_3m"])
     m = pd.read_parquet(PROCESSED / "esg_measures.parquet", columns=["month_end", "code", "in_common", "esg_level",
                                                                      "div_sd"])
     df = m[m["in_common"]].merge(panel, on=["month_end", "code"], how="left", validate="1:1")
@@ -95,6 +102,32 @@ def freq_sample(df: pd.DataFrame, freq: str, monthly: pd.DataFrame, calendar) ->
     if s["ret_h"].isna().any():
         raise ValueError(f"{freq}样本里有股票缺持有期收益")
     return s.reset_index(drop=True)
+
+
+def freq_setup(df: pd.DataFrame, freq: str, monthly: pd.DataFrame, calendar, bench_m: pd.Series):
+    """一个频率的建仓日样本、评估期、NW滞后阶数、基准和每个建仓日的方向，等权和加权方式对照共用。
+
+    返回每年期数k、全部建仓日样本、评估期样本、评估期建仓日、滞后阶数（年度为None）、中证800全收益指数的
+    持有期收益、{信号: 是否翻转}和方向表。
+    """
+    horizon = FREQS[freq][2]
+    k = 12 // horizon
+    sample = freq_sample(df, freq, monthly, calendar)
+    evals = sample[sample["month_end"].dt.to_period("M") >= pd.Period(EVAL_FROM, "M")]
+    dates = pd.DatetimeIndex(sorted(evals["month_end"].unique()))
+    lags = None if freq not in TESTED else (nw_lags(len(dates)) if freq == "季度" else exp6.NW_LAGS_M)
+    bench = quarterly_bench(bench_m, dates, horizon=horizon)
+    flips, dir_tab = {}, pd.DataFrame({"频率": freq, "建仓日": dates.strftime("%Y-%m-%d")})
+    for sig, flip_if in [("dv_neu", "positive"), ("lv_neu", "negative")]:
+        ic = date_ic(sample, score=sig, label="ret_h")
+        d = choose_directions(ic, dates, horizon=horizon, flip_if=flip_if)
+        flips[sig] = pd.Series(d["翻转"].to_numpy(), index=dates)
+        name = SIGNAL_NAMES[sig]
+        low_good = sig == "dv_neu"
+        dir_tab[f"{name}已结束期数"] = d["已结束期数"].to_numpy()
+        dir_tab[f"{name}平均秩IC"] = d["平均秩IC"].to_numpy()
+        dir_tab[f"{name}方向"] = np.where(d["翻转"] == low_good, "买高", "买低")
+    return k, sample, evals, dates, lags, bench, flips, dir_tab
 
 
 def run_weights(weights: pd.DataFrame, sample: pd.DataFrame, cost_mult: float = 1.0) -> dict:
@@ -171,24 +204,7 @@ def main():
     perf, diffs, dirs, stuck, by_period, sizes = [], [], [], [], [], []
     for freq, (_, _, horizon) in FREQS.items():
         print(freq, flush=True)
-        k = 12 // horizon
-        sample = freq_sample(df, freq, monthly, calendar)
-        evals = sample[sample["month_end"].dt.to_period("M") >= pd.Period(EVAL_FROM, "M")]
-        dates = pd.DatetimeIndex(sorted(evals["month_end"].unique()))
-        lags = None if freq not in TESTED else (nw_lags(len(dates)) if freq == "季度" else exp6.NW_LAGS_M)
-        bench = quarterly_bench(bench_m, dates, horizon=horizon)
-
-        # 方向
-        flips, dir_tab = {}, pd.DataFrame({"频率": freq, "建仓日": dates.strftime("%Y-%m-%d")})
-        for sig, flip_if in [("dv_neu", "positive"), ("lv_neu", "negative")]:
-            ic = date_ic(sample, score=sig, label="ret_h")
-            d = choose_directions(ic, dates, horizon=horizon, flip_if=flip_if)
-            flips[sig] = pd.Series(d["翻转"].to_numpy(), index=dates)
-            name = SIGNAL_NAMES[sig]
-            low_good = sig == "dv_neu"
-            dir_tab[f"{name}已结束期数"] = d["已结束期数"].to_numpy()
-            dir_tab[f"{name}平均秩IC"] = d["平均秩IC"].to_numpy()
-            dir_tab[f"{name}方向"] = np.where(d["翻转"] == low_good, "买高", "买低")
+        k, sample, evals, dates, lags, bench, flips, dir_tab = freq_setup(df, freq, monthly, calendar, bench_m)
         dirs.append(dir_tab)
 
         weights = {POOL: pool_weights(evals)}
@@ -415,6 +431,233 @@ def write_summary(df, perf, diffs, dirs, stuck, sizes, by_period, repro, compoun
     ]
     (OUT_DIR / "summary.md").write_text("\n".join(lines), encoding="utf-8")
 
+# ---- 加权方式对照（ADR 0008“加权方式对照”一节） ----
+
+WEIGHT_DIR = OUT_DIR / "weighting"
+WEIGHTING_NAMES = {"equal": "等权", "signal": "按信号加权", "mcap": "按市值加权", "risk": "按风险加权"}
+POOL_NAMES = {"equal": POOL, "mcap": "按市值加权股票池", "risk": "按风险加权股票池"}
+# 按信号加权的组合与等权股票池比较，因为股票池没有可以排序的信号
+POOL_FOR = {"equal": "equal", "signal": "equal", "mcap": "mcap", "risk": "risk"}
+
+
+def weighting_perf_row(port: pd.DataFrame, refs: dict, bench: pd.Series, k: int) -> dict:
+    """扣费后绩效，另对refs里的每个参照（对应股票池、等权版本）算年化超额和信息比率；参照为None时留空。"""
+    vb = quarterly_performance(port, bench, periods_per_year=k)
+    row = {"期数": vb["期数"], "年化收益": vb["年化收益"],
+           "不扣费年化收益": float((1 + port["gross"]).prod() ** (k / len(port)) - 1)}
+    for label, ref in refs.items():
+        v = quarterly_performance(port, ref, periods_per_year=k) if ref is not None else None
+        row[f"相对{label}年化超额"] = v["年化超额收益"] if v else np.nan
+        row[f"相对{label}信息比率"] = v["信息比率"] if v else np.nan
+    row.update({"相对中证800年化超额": vb["年化超额收益"], "相对中证800信息比率": vb["信息比率"],
+                "最大回撤": vb["最大回撤"], "每期单边换手率": vb["季均单边换手率"],
+                "年化单边换手率": vb["季均单边换手率"] * k})
+    return row
+
+
+def main_weighting():
+    """三个单信号组合各按四种方式加权（含等权），股票池按等权、市值、风险三种方式加权，结果写到WEIGHT_DIR。"""
+    WEIGHT_DIR.mkdir(parents=True, exist_ok=True)
+    df = load_common()
+    bench_m = pd.read_parquet(PROCESSED / "benchmark_monthly.parquet").set_index("month_end")["bench_ret_next"]
+    print("个股月度收益", flush=True)
+    monthly, calendar = stock_monthly_returns(df["code"].unique())
+
+    perf, diffs, stuck, by_period, sizes = [], [], [], [], []
+    for freq in FREQS:
+        print(freq, flush=True)
+        k, _, evals, dates, lags, bench, flips, _ = freq_setup(df, freq, monthly, calendar, bench_m)
+        weights = {("股票池", w): pool_weights(evals, weighting=w) for w in POOL_NAMES}
+        for name, (sig, rule, _) in PORTFOLIOS.items():
+            for w in WEIGHTING_NAMES:
+                weights[(name, w)] = signal_weights(evals, sig, rule, flips[sig], weighting=w)
+        for (name, w), wt in weights.items():
+            by = wt.groupby("month_end")
+            sizes.append({"频率": freq, "组合": POOL_NAMES[w] if name == "股票池" else name, "加权方式": WEIGHTING_NAMES[w],
+                          "每期只数最少": int(by.size().min()), "每期只数最多": int(by.size().max()),
+                          "单只最大权重的每期平均(%)": 100 * float(by["weight"].max().mean()),
+                          "单只最大权重的最大值(%)": 100 * float(wt["weight"].max())})
+
+        for cost_mult, label in [(1.0, "主口径"), (2.0, "成本加倍")]:
+            runs = {key: run_weights(wt, evals, cost_mult) for key, wt in weights.items()}
+            nets = {key: r["port"].set_index("month_end")["net"] for key, r in runs.items()}
+            for key, r in runs.items():
+                if not r["port"]["month_end"].reset_index(drop=True).equals(pd.Series(dates)):
+                    raise ValueError(f"{freq}{key}的建仓日与股票池不一致")
+            for (name, w), r in runs.items():
+                is_pool = name == "股票池"
+                pool_key = ("股票池", POOL_FOR[w])
+                refs = {"对应股票池": None if is_pool else nets[pool_key],
+                        "等权版本": None if w == "equal" else nets[(name, "equal")]}
+                perf.append({"频率": freq, "成本": label, "组合": POOL_NAMES[w] if is_pool else name,
+                             "加权方式": WEIGHTING_NAMES[w], "对应股票池": POOL_NAMES[POOL_FOR[w]],
+                             **weighting_perf_row(r["port"], refs, bench, k)})
+            for w in WEIGHTING_NAMES:
+                fam = diff_rows({n: nets[(n, w)] for n in PORTFOLIOS}, nets[("股票池", POOL_FOR[w])], freq, lags,
+                                WEIGHTING_NAMES[w])
+                if label == "成本加倍" and lags is not None:
+                    fam = fam.drop(columns="RW_p值")   # Romano–Wolf只对主口径做
+                diffs.append(fam.assign(成本=label, 对应股票池=POOL_NAMES[POOL_FOR[w]]))
+            if label == "主口径":
+                st = stuck_table({f"{POOL_NAMES[w] if n == '股票池' else n}，{WEIGHTING_NAMES[w]}": r
+                                  for (n, w), r in runs.items()}, freq)
+                stuck.append(st.rename(columns={"模型": "频率", "信息集": "组合",
+                                                "卖不出权重季均(%)": "卖不出权重每期平均(%)"}))
+                by_period.append(pd.DataFrame({"频率": freq, "建仓日": dates, "中证800全收益": bench.to_numpy(),
+                                               **{f"{POOL_NAMES[w] if n == '股票池' else n}，{WEIGHTING_NAMES[w]}":
+                                                  s.to_numpy() for (n, w), s in nets.items()}}))
+
+    perf, diffs = pd.DataFrame(perf), pd.concat(diffs, ignore_index=True)
+    stuck, sizes, by_period = pd.concat(stuck, ignore_index=True), pd.DataFrame(sizes), pd.concat(by_period)
+    repro = equal_weight_check(perf, diffs)
+    buy = df[df["can_buy"] & (df["month_end"].dt.to_period("M") >= pd.Period(EVAL_FROM, "M"))]
+    data_facts = {"可买入股票月份": len(buy), "缺流通市值": int(buy["ln_mcap"].isna().sum()),
+                  "缺20日波动率": int(buy["vol_20d"].isna().sum()),
+                  "信号并列": int(sum(buy.duplicated(["month_end", s]).sum() for s in SIGNAL_NAMES))}
+    perf.to_csv(WEIGHT_DIR / "performance.csv", index=False)
+    diffs.to_csv(WEIGHT_DIR / "vs_pool.csv", index=False)
+    stuck.to_csv(WEIGHT_DIR / "unsellable.csv", index=False)
+    sizes.to_csv(WEIGHT_DIR / "holdings.csv", index=False)
+    by_period.to_csv(WEIGHT_DIR / "returns_by_period.csv", index=False)
+    write_weighting_summary(perf, diffs, stuck, sizes, repro, data_facts)
+    print(f"结果写到{WEIGHT_DIR}")
+
+
+def equal_weight_check(perf: pd.DataFrame, diffs: pd.DataFrame) -> pd.DataFrame:
+    """等权版本应与results/single_signal/下已提交的等权结果完全一致：比较扣费后年化收益和逐期收益差的t值。"""
+    old_p, old_d = pd.read_csv(OUT_DIR / "performance.csv"), pd.read_csv(OUT_DIR / "vs_pool.csv")
+    new_p = perf[perf["加权方式"] == "等权"]
+    m = new_p.merge(old_p, on=["频率", "成本", "组合"], suffixes=("", "_已提交"))
+    new_d = diffs[diffs["族"] == "等权"]
+    md = new_d.merge(old_d[old_d["族"] == "单信号组合"], on=["频率", "成本", "组合"], suffixes=("", "_已提交"))
+    if len(m) != len(new_p) or len(md) != len(new_d):
+        raise ValueError("等权版本在已提交结果里找不到对应的行")
+    rows = [{"项目": "扣费后年化收益", "行数": len(m), "最大差": float((m["年化收益"] - m["年化收益_已提交"]).abs().max())},
+            {"项目": "每期收益差均值", "行数": len(md),
+             "最大差": float((md["每期收益差均值"] - md["每期收益差均值_已提交"]).abs().max())}]
+    t = md.dropna(subset=["NW_t值"])
+    rows.append({"项目": "NW t值", "行数": len(t), "最大差": float((t["NW_t值"] - t["NW_t值_已提交"]).abs().max())})
+    r = md.dropna(subset=["RW_p值"])
+    rows.append({"项目": "RW校正p值", "行数": len(r), "最大差": float((r["RW_p值"] - r["RW_p值_已提交"]).abs().max())})
+    out = pd.DataFrame(rows)
+    if (out["最大差"] > 1e-9).any():
+        raise ValueError(f"等权版本与已提交结果不一致：\n{out}")
+    return out
+
+
+W_PCT = ["年化收益", "不扣费年化收益", "相对对应股票池年化超额", "相对等权版本年化超额", "相对中证800年化超额", "最大回撤",
+         "每期单边换手率", "年化单边换手率"]
+
+
+def weighting_perf_view(t: pd.DataFrame) -> pd.DataFrame:
+    t = t.copy()
+    for c in W_PCT:
+        t[c] = t[c] * 100
+    t = t.drop(columns=["频率", "成本"]).astype(object).where(t.notna(), "—")
+    return t.rename(columns={c: f"{c}(%)" for c in W_PCT})
+
+
+def write_weighting_summary(perf, diffs, stuck, sizes, repro, data_facts):
+    main_p = perf[perf["成本"] == "主口径"]
+    main_d = diffs[diffs["成本"] == "主口径"]
+    q_d = main_d[main_d["频率"] == "季度"].set_index(["族", "组合"])
+    q_p = main_p[main_p["频率"] == "季度"].set_index(["组合", "加权方式"])
+    n_q = int(main_p.loc[(main_p["频率"] == "季度") & (main_p["组合"] == POOL), "期数"].iloc[0])
+
+    head = []
+    for w in ["signal", "mcap", "risk", "equal"]:
+        wn = WEIGHTING_NAMES[w]
+        head.append(f"- {wn}（与{POOL_NAMES[POOL_FOR[w]]}比较）：" + "；".join(
+            f"{n}相对股票池年化超额{100 * q_p.loc[(n, wn), '相对对应股票池年化超额']:.2f}%，"
+            f"t值{q_d.loc[(wn, n), 'NW_t值']:.2f}，校正p值{fmt_p(q_d.loc[(wn, n), 'RW_p值'])}" for n in PORTFOLIOS) + "。")
+    pools = [f"- {POOL_NAMES[w]}：扣费后年化{100 * q_p.loc[(POOL_NAMES[w], WEIGHTING_NAMES[w]), '年化收益']:.2f}%，"
+             f"相对中证800全收益指数年化超额{100 * q_p.loc[(POOL_NAMES[w], WEIGHTING_NAMES[w]), '相对中证800年化超额']:.2f}%"
+             + ("" if w == "equal" else
+                f"，相对等权股票池年化超额{100 * q_p.loc[(POOL_NAMES[w], WEIGHTING_NAMES[w]), '相对等权版本年化超额']:.2f}%")
+             + "。" for w in POOL_NAMES]
+    sig = {f: [f"{fam}的{n}" for (fam, n), r in main_d[main_d["频率"] == f].set_index(["族", "组合"]).iterrows()
+               if r["RW_p值"] < 0.05] for f in TESTED}
+
+    sections = []
+    for freq in FREQS:
+        for label in ["主口径", "成本加倍"]:
+            p = perf[(perf["频率"] == freq) & (perf["成本"] == label)]
+            d = diffs[(diffs["频率"] == freq) & (diffs["成本"] == label)]
+            sections += [f"### {freq}，{label}", "", "扣费后绩效：", "", to_markdown(weighting_perf_view(p), 2), "",
+                         "相对对应股票池的逐期收益差（“族”为加权方式，同一族的三个组合一起校正）：", "",
+                         to_markdown(diff_view(d), 3), ""]
+
+    lines = [
+        "# 第二轮加做：加权方式对照",
+        "",
+        "由`code/run_single_signal.py --weighting`生成，规则见`docs/adr/0008-single-signal-portfolios-against-equal-weight-pool.md`"
+        "的“加权方式对照”一节。这是看过等权结果后加做的，结论写成“补充分析显示”。选股、方向、频率、评估期、成本和统计方法"
+        "与`results/single_signal/`的等权结果相同，只改组合内的权重；等权的行是同一结果的重算，用来核对。",
+        "",
+        "## 主要结果：季度建仓",
+        "",
+        f"季度建仓{n_q}次（{EVAL_FROM}起），扣费后。按市值加权和按风险加权的组合与同样加权的股票池比较，"
+        "按信号加权的组合与等权股票池比较；每种加权方式的三个组合为一族做Romano–Wolf校正。",
+        "",
+        *head,
+        "",
+        "三种股票池：",
+        "",
+        *pools,
+        "",
+        "- 校正后在5%水平显著的：" + "；".join(f"{f}{'、'.join(v) if v else '没有'}" for f, v in sig.items()) + "。",
+        "",
+        "## 各频率、各加权方式的组合表现",
+        "",
+        "扣费后收益；年化按每年期数折算。“相对对应股票池”“相对等权版本”“相对中证800”的年化超额为组合年化收益减参照的"
+        "年化收益，信息比率为逐期收益差的均值除以标准差乘每年期数的平方根；参照就是组合自己时记为短横线。"
+        "按市值加权和按风险加权股票池的“相对等权版本”就是相对等权股票池。换手率为单边，按上期权重漂移后到本期目标权重"
+        f"的买入金额计算，首期从空仓建仓计100%。成本加倍为佣金和冲击成本单边{2 * COMMISSION:.2%}、印花税"
+        f"{2 * STAMP_BEFORE:.2%}和{2 * STAMP_AFTER:.2%}。逐期收益差的t值用Newey-West标准误，p值为正态近似的双侧p值；"
+        "RW_p值只对主口径的季度和月度做。年度只作描述。",
+        "",
+        *sections,
+        "## 持股只数和集中度",
+        "",
+        to_markdown(sizes, 2),
+        "",
+        "## 卖不出的持仓",
+        "",
+        "建仓日应卖出但停牌或跌停的持仓（回测仍按收盘价卖出），主口径成本：",
+        "",
+        to_markdown(stuck, 2),
+        "",
+        "## 等权版本与已提交结果的核对",
+        "",
+        "本次重算的等权版本与`results/single_signal/`下已提交的等权结果比较：",
+        "",
+        to_markdown(repro, 6),
+        "",
+        "## ADR没有写到、由本次运行拍板的细节",
+        "",
+        "- 流通市值取月度面板ln_mcap的指数，即建仓日收盘价乘流通股本；20日波动率取月度面板的vol_20d，"
+        "是建仓日前20个交易日日收益的标准差（至少15个交易日），停牌时沿用最近一个可算的值。两者都在建仓日当天取。"
+        f"评估期内可买入的{data_facts['可买入股票月份']}个股票月份中，缺流通市值的{data_facts['缺流通市值']}个，"
+        f"缺20日波动率的{data_facts['缺20日波动率']}个，后者就是“波动率缺失不买入”实际剔除的股票月份数。",
+        "- 按风险加权时，先按原规则选股，再在选出的股票里去掉波动率缺失的，余下的按波动率倒数加权；"
+        "不先剔除缺失再选股，这样选股与等权版本完全相同。按风险加权的股票池同样去掉波动率缺失的股票。",
+        "- 按信号加权时，“好的一端”是方向规则当期偏好的一端：分歧最低组和剔除分歧最高组默认分歧越低权重越大，"
+        "评分最高组默认评分越高权重越大，方向翻转时跟着翻。信号相同的股票按代码先后排名，权重不同；"
+        f"评估期可买入的股票月份里，同一建仓日两个信号出现并列的共{data_facts['信号并列']}处。",
+        "- 剔除分歧最高组按信号加权时，k为剔除后留下的只数，约为可买入只数的80%。",
+        "- 每个建仓日的目标权重按收盘价一次调到位，上期持仓按持有期涨跌漂移后与目标权重的差计算买卖和成本，"
+        "与等权版本使用同一个backtest.run_portfolio，不另设权重偏离的调仓阈值。",
+        "- 按信号加权的组合没有对应的按信号加权股票池，与等权股票池比较，“相对对应股票池”和“相对等权版本”的参照"
+        "分别是等权股票池和同一组合的等权版本。",
+        "- 校正族：ADR 0008的“成本和统计”定为季度和月度各自对三个单信号组合做校正，“加权方式对照”一节说统计方法不变，"
+        "没有另说加权后怎么分族。本次按主会话的说明，每种加权方式的三个组合为一族，与等权版本的族同样大小，"
+        "没有把四种加权方式的十二个组合放在一起校正，所以各加权方式之间的多重比较没有校正。"
+        "等权的三个组合也作为一族报告，与`results/single_signal/`的单信号组合族相同，用来核对。",
+        "- 只对相对对应股票池的逐期收益差做t检验和校正；相对等权版本和相对中证800只报年化超额和信息比率。",
+        "",
+    ]
+    (WEIGHT_DIR / "summary.md").write_text("\n".join(lines), encoding="utf-8")
+
 
 if __name__ == "__main__":
-    main()
+    main_weighting() if "--weighting" in sys.argv[1:] else main()
