@@ -6,6 +6,8 @@
 import numpy as np
 import pandas as pd
 
+from infoset import date_ic
+
 DIRECTION_START = "2019-01"   # 方向规则的平均秩IC从2019年1月起累计
 
 
@@ -29,6 +31,46 @@ def choose_directions(ic: pd.Series, dates, horizon: int, flip_if: str, start: s
         flip = bool(len(used)) and (mean > 0 if flip_if == "positive" else mean < 0)
         rows.append({"建仓日": d, "已结束期数": len(used), "平均秩IC": mean, "翻转": flip})
     return pd.DataFrame(rows)
+
+
+def signal_flips(sample: pd.DataFrame, signals: dict, dates, horizon: int, label: str = "ret_h") -> dict:
+    """每个信号各用自己与持有期收益的历史秩IC决定方向（choose_directions），换分歧度量时方向跟着度量走。
+
+    signals：{信号列: flip_if}。返回{信号列: {"flips": 以建仓日为索引的是否翻转, "table": choose_directions的表}}。
+    """
+    out = {}
+    for sig, flip_if in signals.items():
+        d = choose_directions(date_ic(sample, score=sig, label=label), dates, horizon=horizon, flip_if=flip_if)
+        out[sig] = {"flips": pd.Series(d["翻转"].to_numpy(), index=pd.DatetimeIndex(dates)), "table": d}
+    return out
+
+
+def risk_metrics(net: pd.Series, bench: pd.Series, pool: pd.Series | None, k: int) -> dict:
+    """组合扣费后逐期收益的风险指标，只作描述。net、bench、pool以建仓日为索引，k为每年期数。
+
+    年化波动率为样本标准差乘√k；下行波动率为各期收益中低于0的部分（高于0的记为0）的均方根乘√k；
+    贝塔为逐期收益对中证800全收益指数收益回归的斜率；跟踪误差为逐期收益差的样本标准差乘√k，
+    pool为None（组合就是对应股票池）时留空；最大回撤按建仓日净值计，起点为1；最差一期为逐期收益的最小值。
+    """
+    b = bench.reindex(net.index)
+    if b.isna().any():
+        raise ValueError("基准缺少部分建仓日的收益")
+    wealth = (1 + net).cumprod().to_numpy()
+    peak = np.maximum.accumulate(np.concatenate([[1.0], wealth]))[1:]
+    down = net.clip(upper=0)
+    te_pool = np.nan
+    if pool is not None:
+        p = pool.reindex(net.index)
+        if p.isna().any():
+            raise ValueError("对应股票池缺少部分建仓日的收益")
+        te_pool = float((net - p).std() * np.sqrt(k))
+    return {"年化波动率": float(net.std() * np.sqrt(k)),
+            "下行波动率": float(np.sqrt((down ** 2).mean()) * np.sqrt(k)),
+            "贝塔": float(np.cov(net, b)[0, 1] / b.var()),
+            "相对中证800跟踪误差": float((net - b).std() * np.sqrt(k)),
+            "相对对应股票池跟踪误差": te_pool,
+            "最大回撤": float((1 - wealth / peak).max()),
+            "最差一期收益": float(net.min())}
 
 
 TOP_FRAC = 0.2   # 分歧最低组、评分最高组买入20%；剔除分歧最高组剔除20%

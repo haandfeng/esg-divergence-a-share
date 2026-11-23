@@ -171,3 +171,54 @@ def test_turnover_of_unequal_weights_uses_drifted_weights():
                            "ret_h": [0.2, 0.0, 0.0, 0.0]})
     port = run_weights(weights, sample)["port"]
     assert port["turnover"].tolist() == pytest.approx([1.0, 0.5 - 0.25 / 1.15])
+
+
+# ---- 分歧度量对照和组合的风险指标（ADR 0008“分歧度量对照”“组合的风险指标”两节） ----
+
+def test_each_measure_gets_directions_from_its_own_past_rank_ic():
+    # 季度建仓三期：2020-07、2020-10、2021-01，每期三只股票x、y、z，持有期收益依次为1%、2%、3%。
+    # 度量A与收益同序，秩IC为+1；度量B反序，秩IC为−1。2021-01建仓时2020-07、2020-10两期已经结束。
+    # 分歧的平均秩IC为正才翻转：A的平均为+1，翻转；B为−1，不翻转。若两种度量共用A的秩IC，B也会翻转。
+    # 2021-01当期收益反过来（3%、2%、1%），A的当期秩IC为−1、B为+1；若误把还没结束的当期算进去，
+    # 平均会变成±1/3，平均秩IC的断言失败
+    from single_signal import signal_flips
+    dates = pd.to_datetime(["2020-07-31", "2020-10-30", "2021-01-29"])
+    s = pd.DataFrame({"month_end": np.repeat(dates, 3), "code": list("xyz") * 3,
+                      "ret_h": [0.01, 0.02, 0.03] * 2 + [0.03, 0.02, 0.01],
+                      "A": [1.0, 2.0, 3.0] * 3, "B": [3.0, 2.0, 1.0] * 3})
+    flips = signal_flips(s, {"A": "positive", "B": "positive"}, dates[[2]], horizon=3)
+    assert bool(flips["A"]["flips"].iloc[0]) is True
+    assert bool(flips["B"]["flips"].iloc[0]) is False
+    assert flips["A"]["table"]["平均秩IC"].iloc[0] == pytest.approx(1.0)
+    assert flips["B"]["table"]["平均秩IC"].iloc[0] == pytest.approx(-1.0)
+
+
+def test_downside_volatility_and_beta_by_hand():
+    # 四期收益r=[0.10, −0.02, 0.04, −0.06]，基准b=[0.05, −0.01, 0.03, −0.03]，每年4期。
+    # 下行波动率：低于0的部分为[0, −0.02, 0, −0.06]，均方根√((0.0004+0.0036)/4)=√0.001=0.031623，乘√4得0.063246。
+    # 若只对负收益两期求均方根，会得到√0.002×2=0.089443。
+    # 贝塔：b均值0.01，离差[0.04, −0.02, 0.02, −0.04]；r均值0.015，离差[0.085, −0.035, 0.025, −0.075]。
+    # 协方差分子0.0034+0.0007+0.0005+0.0030=0.0076，方差分子0.0016+0.0004+0.0004+0.0016=0.0040，贝塔1.9。
+    # 跟踪误差：r−b=[0.05, −0.01, 0.01, −0.03]，样本标准差√(0.0035/3)=0.034157，乘2得0.068313。
+    # 年化波动率见下。最大回撤：净值1.1、1.078、1.12112、1.0538528，从1.12112回落6%；最差一期−6%
+    from single_signal import risk_metrics
+    idx = pd.to_datetime(["2021-01-29", "2021-04-30", "2021-07-30", "2021-10-29"])
+    r = pd.Series([0.10, -0.02, 0.04, -0.06], index=idx)
+    b = pd.Series([0.05, -0.01, 0.03, -0.03], index=idx)
+    out = risk_metrics(r, b, pool=b, k=4)
+    assert out["下行波动率"] == pytest.approx(0.063246, abs=1e-6)
+    assert out["贝塔"] == pytest.approx(1.9)
+    assert out["相对中证800跟踪误差"] == pytest.approx(0.068313, abs=1e-6)
+    assert out["相对对应股票池跟踪误差"] == pytest.approx(0.068313, abs=1e-6)
+    assert out["最大回撤"] == pytest.approx(0.06)
+    assert out["最差一期收益"] == pytest.approx(-0.06)
+    # 年化波动率：r的离差平方和0.0147，除以3为0.0049，标准差0.07，乘√4得0.14
+    assert out["年化波动率"] == pytest.approx(0.14)
+    assert np.isnan(risk_metrics(r, b, pool=None, k=4)["相对对应股票池跟踪误差"])
+    # 连续两期下跌：[0.10, −0.05, −0.05, 0.02]，净值1.1、1.045、0.99275、1.012605，最大回撤1−0.99275/1.1=0.0975，
+    # 大于最差一期的5%；把最大回撤写成最差一期的相反数会得到0.05
+    r2 = pd.Series([0.10, -0.05, -0.05, 0.02], index=idx)
+    assert risk_metrics(r2, b, pool=None, k=4)["最大回撤"] == pytest.approx(0.0975)
+    # 第一期就下跌：[−0.10, 0.05, 0.05, 0.05]，从起点1回落10%；峰值不含起点1时最大回撤会是0
+    r3 = pd.Series([-0.10, 0.05, 0.05, 0.05], index=idx)
+    assert risk_metrics(r3, b, pool=None, k=4)["最大回撤"] == pytest.approx(0.10)

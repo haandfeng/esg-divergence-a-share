@@ -24,7 +24,9 @@
 
 输出：results/single_signal/下的CSV和summary.md；加权方式对照写到results/single_signal/weighting/。
 运行：uv run python code/run_single_signal.py（先运行build_panel.py和build_ratings.py）；
-加权方式对照：uv run python code/run_single_signal.py --weighting（读等权的已提交结果做核对，要先运行前一条）
+加权方式对照：uv run python code/run_single_signal.py --weighting（读等权的已提交结果做核对，要先运行前一条）；
+分歧度量对照：--measures，辅助一、辅助二换掉主口径评级分歧，结果写到results/single_signal/measures/；
+组合的风险指标：--risk，读前三条写出的逐期收益，结果写到results/single_signal/risk/，最后运行
 """
 import sys
 
@@ -40,11 +42,12 @@ from common import PROCESSED, ROOT
 from esg_signals import romano_wolf
 from factor_tests import neutralize, nw_mean_t
 from factors import stock_monthly
-from infoset import build_features, date_ic, nw_lags, quarterly_bench, quarterly_performance, quarterly_portfolio, \
+from infoset import build_features, nw_lags, quarterly_bench, quarterly_performance, quarterly_portfolio, \
     rebalance_dates
 from run_factor_tests import to_markdown
 from run_infoset import fmt_p, stuck_table
-from single_signal import DIRECTION_START, TOP_FRAC, choose_directions, compound_returns, pool_weights, signal_weights
+from single_signal import DIRECTION_START, TOP_FRAC, compound_returns, pool_weights, risk_metrics, signal_flips, \
+    signal_weights
 
 OUT_DIR = ROOT / "results" / "single_signal"
 EVAL_FROM = "2021-01"
@@ -54,7 +57,8 @@ POOL = "等权股票池"
 PORTFOLIOS = {"分歧最低组": ("dv_neu", "lowest", "positive"),
               "剔除分歧最高组": ("dv_neu", "drop_highest", "positive"),
               "评分最高组": ("lv_neu", "highest", "negative")}
-SIGNAL_NAMES = {"dv_neu": "评级分歧", "lv_neu": "ESG评分水平"}
+SIGNAL_NAMES = {"dv_neu": "评级分歧", "lv_neu": "ESG评分水平", "dr_neu": "评级分歧辅助一", "df_neu": "评级分歧辅助二"}
+DEFAULT_SIGNALS = {"dv_neu": "positive", "lv_neu": "negative"}
 # 频率：建仓月份、最后一次建仓、持有月数（每年期数为12除以持有月数）
 FREQS = {"季度": ((1, 4, 7, 10), "2025-10", 3), "月度": (tuple(range(1, 13)), "2025-12", 1),
          "年度": ((1,), "2025-01", 12)}
@@ -67,7 +71,7 @@ def load_common() -> pd.DataFrame:
                             columns=["month_end", "code", "sample", "can_buy", "industry", "ln_mcap", "vol_20d",
                                      "ret_next", "ret_3m"])
     m = pd.read_parquet(PROCESSED / "esg_measures.parquet", columns=["month_end", "code", "in_common", "esg_level",
-                                                                     "div_sd"])
+                                                                     "div_sd", "div_resid", "div_fm"])
     df = m[m["in_common"]].merge(panel, on=["month_end", "code"], how="left", validate="1:1")
     if (df["sample"] != True).any():  # noqa: E712，合并不上的为缺失
         raise ValueError("共同有效样本里有股票月份不在研究样本中")
@@ -75,7 +79,9 @@ def load_common() -> pd.DataFrame:
     df = df[(p >= pd.Period(DIRECTION_START, "M")) & (p <= pd.Period("2025-12", "M"))].reset_index(drop=True)
     df["lv_neu"] = neutralize(df, "esg_level")
     df["dv_neu"] = neutralize(df, "div_sd")
-    if df[["lv_neu", "dv_neu"]].isna().any().any():
+    df["dr_neu"] = neutralize(df, "div_resid")   # 辅助一、辅助二只用于分歧度量对照
+    df["df_neu"] = neutralize(df, "div_fm")
+    if df[["lv_neu", "dv_neu", "dr_neu", "df_neu"]].isna().any().any():
         raise ValueError("有股票月份算不出行业规模中性值")
     return df
 
@@ -104,11 +110,12 @@ def freq_sample(df: pd.DataFrame, freq: str, monthly: pd.DataFrame, calendar) ->
     return s.reset_index(drop=True)
 
 
-def freq_setup(df: pd.DataFrame, freq: str, monthly: pd.DataFrame, calendar, bench_m: pd.Series):
+def freq_setup(df: pd.DataFrame, freq: str, monthly: pd.DataFrame, calendar, bench_m: pd.Series,
+               signals: dict | None = None):
     """一个频率的建仓日样本、评估期、NW滞后阶数、基准和每个建仓日的方向，等权和加权方式对照共用。
 
     返回每年期数k、全部建仓日样本、评估期样本、评估期建仓日、滞后阶数（年度为None）、中证800全收益指数的
-    持有期收益、{信号: 是否翻转}和方向表。
+    持有期收益、{信号: 是否翻转}和方向表。signals为{信号列: flip_if}，默认是评级分歧主口径和ESG评分水平。
     """
     horizon = FREQS[freq][2]
     k = 12 // horizon
@@ -117,13 +124,14 @@ def freq_setup(df: pd.DataFrame, freq: str, monthly: pd.DataFrame, calendar, ben
     dates = pd.DatetimeIndex(sorted(evals["month_end"].unique()))
     lags = None if freq not in TESTED else (nw_lags(len(dates)) if freq == "季度" else exp6.NW_LAGS_M)
     bench = quarterly_bench(bench_m, dates, horizon=horizon)
+    signals = DEFAULT_SIGNALS if signals is None else signals
+    found = signal_flips(sample, signals, dates, horizon=horizon)
     flips, dir_tab = {}, pd.DataFrame({"频率": freq, "建仓日": dates.strftime("%Y-%m-%d")})
-    for sig, flip_if in [("dv_neu", "positive"), ("lv_neu", "negative")]:
-        ic = date_ic(sample, score=sig, label="ret_h")
-        d = choose_directions(ic, dates, horizon=horizon, flip_if=flip_if)
-        flips[sig] = pd.Series(d["翻转"].to_numpy(), index=dates)
+    for sig in signals:
+        d = found[sig]["table"]
+        flips[sig] = found[sig]["flips"]
         name = SIGNAL_NAMES[sig]
-        low_good = sig == "dv_neu"
+        low_good = signals[sig] == "positive"   # 分歧类信号默认买低，平均秩IC为正时翻转
         dir_tab[f"{name}已结束期数"] = d["已结束期数"].to_numpy()
         dir_tab[f"{name}平均秩IC"] = d["平均秩IC"].to_numpy()
         dir_tab[f"{name}方向"] = np.where(d["翻转"] == low_good, "买高", "买低")
@@ -335,7 +343,7 @@ def write_summary(df, perf, diffs, dirs, stuck, sizes, by_period, repro, compoun
     dir_sections = []
     for freq in FREQS:
         t = dirs[dirs["频率"] == freq].drop(columns="频率")
-        n_flip = {s: int((t[f"{s}方向"] != ("买低" if s == "评级分歧" else "买高")).sum()) for s in SIGNAL_NAMES.values()}
+        n_flip = {s: int((t[f"{s}方向"] != ("买低" if s == "评级分歧" else "买高")).sum()) for s in (SIGNAL_NAMES[x] for x in DEFAULT_SIGNALS)}
         dir_sections += [f"### {freq}", "",
                          f"{len(t)}个建仓日中，评级分歧的方向翻转为买高{n_flip['评级分歧']}次，"
                          f"ESG评分水平翻转为买低{n_flip['ESG评分水平']}次。", "", to_markdown(t, 4), ""]
@@ -513,7 +521,7 @@ def main_weighting():
     buy = df[df["can_buy"] & (df["month_end"].dt.to_period("M") >= pd.Period(EVAL_FROM, "M"))]
     data_facts = {"可买入股票月份": len(buy), "缺流通市值": int(buy["ln_mcap"].isna().sum()),
                   "缺20日波动率": int(buy["vol_20d"].isna().sum()),
-                  "信号并列": int(sum(buy.duplicated(["month_end", s]).sum() for s in SIGNAL_NAMES))}
+                  "信号并列": int(sum(buy.duplicated(["month_end", s]).sum() for s in DEFAULT_SIGNALS))}
     perf.to_csv(WEIGHT_DIR / "performance.csv", index=False)
     diffs.to_csv(WEIGHT_DIR / "vs_pool.csv", index=False)
     stuck.to_csv(WEIGHT_DIR / "unsellable.csv", index=False)
@@ -658,6 +666,286 @@ def write_weighting_summary(perf, diffs, stuck, sizes, repro, data_facts):
     ]
     (WEIGHT_DIR / "summary.md").write_text("\n".join(lines), encoding="utf-8")
 
+# ---- 分歧度量对照（ADR 0008“分歧度量对照”一节） ----
+
+MEASURE_DIR = OUT_DIR / "measures"
+MEASURES = {"dv_neu": "主口径", "dr_neu": "辅助一", "df_neu": "辅助二"}
+MEASURE_PORTFOLIOS = ["分歧最低组", "剔除分歧最高组"]
+
+
+def main_measures():
+    """分歧最低组和剔除分歧最高组把评级分歧换成辅助一、辅助二各做一遍，等权，与等权股票池比较，结果写到MEASURE_DIR。"""
+    MEASURE_DIR.mkdir(parents=True, exist_ok=True)
+    df = load_common()
+    bench_m = pd.read_parquet(PROCESSED / "benchmark_monthly.parquet").set_index("month_end")["bench_ret_next"]
+    print("个股月度收益", flush=True)
+    monthly, calendar = stock_monthly_returns(df["code"].unique())
+    signals = {sig: "positive" for sig in MEASURES}   # 三种分歧度量都是平均秩IC为正时翻转
+
+    perf, diffs, dirs, by_period = [], [], [], []
+    for freq in FREQS:
+        print(freq, flush=True)
+        k, _, evals, dates, lags, bench, flips, dir_tab = freq_setup(df, freq, monthly, calendar, bench_m, signals)
+        dirs.append(dir_tab)
+        weights = {POOL: pool_weights(evals)}
+        for name in MEASURE_PORTFOLIOS:
+            rule = PORTFOLIOS[name][1]
+            for sig, m in MEASURES.items():
+                weights[f"{name}，{m}"] = signal_weights(evals, sig, rule, flips[sig])
+        for cost_mult, label in [(1.0, "主口径"), (2.0, "成本加倍")]:
+            runs = {name: run_weights(w, evals, cost_mult) for name, w in weights.items()}
+            nets = {name: r["port"].set_index("month_end")["net"] for name, r in runs.items()}
+            pool_net = nets[POOL]
+            for name, r in runs.items():
+                if not r["port"]["month_end"].reset_index(drop=True).equals(pd.Series(dates)):
+                    raise ValueError(f"{freq}{name}的建仓日与股票池不一致")
+                group, _, m = name.partition("，")
+                perf.append({"频率": freq, "成本": label, "组合": group, "分歧度量": m or "—",
+                             **perf_row(r["port"], pool_net, bench, k)})
+            for name in MEASURE_PORTFOLIOS:
+                fam = diff_rows({m: nets[f"{name}，{m}"] for m in MEASURES.values()}, pool_net, freq, lags, name)
+                fam = fam.rename(columns={"组合": "分歧度量"}).assign(组合=name)
+                if label == "成本加倍" and lags is not None:
+                    fam = fam.drop(columns="RW_p值")   # Romano–Wolf只对主口径做
+                diffs.append(fam.assign(成本=label))
+            if label == "主口径":
+                by_period.append(pd.DataFrame({"频率": freq, "建仓日": dates, "中证800全收益": bench.to_numpy(),
+                                               **{n: x.to_numpy() for n, x in nets.items()}}))
+
+    perf, diffs = pd.DataFrame(perf), pd.concat(diffs, ignore_index=True)
+    dirs, by_period = pd.concat(dirs, ignore_index=True), pd.concat(by_period, ignore_index=True)
+    repro = main_measure_check(perf, diffs)
+    perf.to_csv(MEASURE_DIR / "performance.csv", index=False)
+    diffs.to_csv(MEASURE_DIR / "vs_pool.csv", index=False)
+    dirs.to_csv(MEASURE_DIR / "directions.csv", index=False)
+    by_period.to_csv(MEASURE_DIR / "returns_by_period.csv", index=False)
+    write_measures_summary(perf, diffs, dirs, repro)
+    print(f"结果写到{MEASURE_DIR}")
+
+
+def main_measure_check(perf: pd.DataFrame, diffs: pd.DataFrame) -> pd.DataFrame:
+    """主口径度量的两个组合和等权股票池，应与results/single_signal/下已提交的结果完全一致。"""
+    old_p, old_d = pd.read_csv(OUT_DIR / "performance.csv"), pd.read_csv(OUT_DIR / "vs_pool.csv")
+    new_p = perf[perf["分歧度量"].isin(["主口径", "—"])]
+    m = new_p.merge(old_p, on=["频率", "成本", "组合"], suffixes=("", "_已提交"))
+    new_d = diffs[diffs["分歧度量"] == "主口径"]
+    md = new_d.merge(old_d[old_d["族"] == "单信号组合"], on=["频率", "成本", "组合"], suffixes=("", "_已提交"))
+    if len(m) != len(new_p) or len(md) != len(new_d):
+        raise ValueError("主口径度量在已提交结果里找不到对应的行")
+    t = md.dropna(subset=["NW_t值"])
+    out = pd.DataFrame([
+        {"项目": "扣费后年化收益", "行数": len(m), "最大差": float((m["年化收益"] - m["年化收益_已提交"]).abs().max())},
+        {"项目": "每期收益差均值", "行数": len(md),
+         "最大差": float((md["每期收益差均值"] - md["每期收益差均值_已提交"]).abs().max())},
+        {"项目": "NW t值", "行数": len(t), "最大差": float((t["NW_t值"] - t["NW_t值_已提交"]).abs().max())}])
+    if (out["最大差"] > 1e-9).any():
+        raise ValueError(f"主口径度量与已提交结果不一致：\n{out}")
+    return out
+
+
+def write_measures_summary(perf, diffs, dirs, repro):
+    q_p = perf[(perf["频率"] == "季度") & (perf["成本"] == "主口径")].set_index(["组合", "分歧度量"])
+    q_d = diffs[(diffs["频率"] == "季度") & (diffs["成本"] == "主口径")].set_index(["组合", "分歧度量"])
+    n_q = int(q_p.loc[(POOL, "—"), "期数"])
+    head = [f"- {name}：" + "；".join(
+        f"{m}相对股票池年化超额{100 * q_p.loc[(name, m), '相对股票池年化超额']:.2f}%，t值{q_d.loc[(name, m), 'NW_t值']:.2f}，"
+        f"校正p值{fmt_p(q_d.loc[(name, m), 'RW_p值'])}" for m in MEASURES.values()) + "。" for name in MEASURE_PORTFOLIOS]
+    main_d = diffs[diffs["成本"] == "主口径"]
+    sig = {f: [f"{r.组合}的{r.分歧度量}" for r in main_d[main_d["频率"] == f].itertuples() if r.RW_p值 < 0.05]
+           for f in TESTED}
+
+    sections = []
+    for freq in FREQS:
+        for label in ["主口径", "成本加倍"]:
+            p = perf[(perf["频率"] == freq) & (perf["成本"] == label)]
+            d = diffs[(diffs["频率"] == freq) & (diffs["成本"] == label)]
+            # diff_view按“族、组合”取列：族就是组合名，把分歧度量放进“组合”列显示，显示后再把列名换回来
+            d = diff_view(d.drop(columns="组合").rename(columns={"分歧度量": "组合"}))
+            sections += [f"### {freq}，{label}", "", "扣费后绩效：", "", to_markdown(perf_view(p), 2), "",
+                         "相对等权股票池的逐期收益差（同一组合的三种度量为一族）：", "",
+                         to_markdown(d.rename(columns={"族": "组合", "组合": "分歧度量"}), 3), ""]
+    dir_sections = []
+    for freq in FREQS:
+        t = dirs[dirs["频率"] == freq].drop(columns="频率")
+        n_flip = {m: int((t[f"{SIGNAL_NAMES[s]}方向"] == "买高").sum()) for s, m in MEASURES.items()}
+        dir_sections += [f"### {freq}", "",
+                         f"{len(t)}个建仓日中，方向翻转为买高的次数：" + "，".join(f"{m}{n}次" for m, n in n_flip.items())
+                         + "。", "", to_markdown(t, 4), ""]
+
+    lines = [
+        "# 第二轮加做：分歧度量对照",
+        "",
+        "由`code/run_single_signal.py --measures`生成，规则见`docs/adr/0008-single-signal-portfolios-against-equal-weight-pool.md`"
+        "的“分歧度量对照”一节。这是看过结果后加做的，结论写成“补充分析显示”。分歧最低组和剔除分歧最高组把评级分歧的"
+        "主口径换成ADR 0006的辅助一（去口径偏差）和辅助二（单因子模型）各做一遍，都用行业规模中性值，等权；"
+        "选股、方向规则、频率、评估期、成本和统计方法与`results/single_signal/`相同。",
+        "",
+        "## 主要结果：季度建仓",
+        "",
+        f"季度建仓{n_q}次（{EVAL_FROM}起），扣费后，与等权股票池比较；每种频率下同一组合的三种度量为一族做Romano–Wolf校正。",
+        "",
+        *head,
+        "",
+        "- 校正后在5%水平显著的：" + "；".join(f"{f}{'、'.join(v) if v else '没有'}" for f, v in sig.items()) + "。",
+        "",
+        "## 各频率的组合表现",
+        "",
+        "扣费后收益，口径同`results/single_signal/summary.md`。逐期收益差的t值用Newey-West标准误，p值为正态近似的双侧p值；"
+        "RW_p值只对主口径的季度和月度做。年度只作描述。",
+        "",
+        *sections,
+        "## 每个建仓日选出的方向",
+        "",
+        "每种度量各用自己的行业规模中性值与持有期收益的历史平均秩IC决定方向，默认买低，平均秩IC为正时改为买高。",
+        "",
+        *dir_sections,
+        "## 主口径与已提交结果的核对",
+        "",
+        "本次重算的主口径度量和等权股票池，与`results/single_signal/`下已提交的结果比较：",
+        "",
+        to_markdown(repro, 6),
+        "",
+        "## ADR没有写到、由本次运行拍板的细节",
+        "",
+        "- 辅助一和辅助二取`esg_measures.parquet`的div_resid和div_fm，与主口径一样在每个月末的共同有效样本内对行业哑变量和"
+        "对数流通市值回归取残差（factor_tests.neutralize）。辅助一本身已对每家机构的百分位去掉行业和规模影响，"
+        "这里再中性化一次，是为了三种度量的处理一致。",
+        "- 三种度量都按分歧的规则定方向：默认买低，平均秩IC为正时翻转；秩IC各用各的度量。",
+        "- 共同有效样本按主口径定义（in_common），三种度量用同一批股票；共同有效样本里三种度量都没有缺失。",
+        "- 主口径度量的两个组合也放进各自的族里一起校正，所以它们的RW_p值与`results/single_signal/`里三个单信号组合一族的"
+        "不同；单独p值和t值相同。",
+        "- 只做主口径成本下的Romano–Wolf校正；成本加倍只报均值和t值。",
+        "",
+    ]
+    (MEASURE_DIR / "summary.md").write_text("\n".join(lines), encoding="utf-8")
+
+
+# ---- 组合的风险指标（ADR 0008“组合的风险指标”一节） ----
+
+RISK_DIR = OUT_DIR / "risk"
+RISK_PCT = ["年化波动率", "下行波动率", "相对中证800跟踪误差", "相对对应股票池跟踪误差", "最大回撤", "最差一期收益"]
+
+
+def measure_label(name: str) -> str:
+    """风险表里的分歧度量一列：按评级分歧主口径选股的组合记为主口径，评分最高组、股票池和Ridge记为短横线。"""
+    return "主口径" if name in PORTFOLIOS and PORTFOLIOS[name][0] == "dv_neu" else "—"
+
+
+def risk_sources() -> list[tuple[str, pd.DataFrame, dict]]:
+    """读已提交的逐期扣费后收益（主口径成本），返回[(来源, 表, {列名: (组合, 加权方式, 分歧度量, 对应股票池列)})]。
+
+    等权的组合、股票池和Ridge取自results/single_signal/；按信号、市值、风险加权的取自weighting/；
+    辅助一、辅助二的取自measures/。重复的等权列只取一次。
+    """
+    files = {"等权": OUT_DIR, "加权方式": WEIGHT_DIR, "分歧度量": MEASURE_DIR}
+    out = []
+    for src, d in files.items():
+        path = d / "returns_by_period.csv"
+        if not path.exists():
+            raise FileNotFoundError(f"缺{path}，先运行对应的run_single_signal.py选项")
+        t = pd.read_csv(path, parse_dates=["建仓日"])
+        cols = {}
+        for c in t.columns:
+            if c in ("频率", "建仓日", "中证800全收益"):
+                continue
+            if src == "等权":
+                pool_col = None if c == POOL else POOL
+                cols[c] = (c, "等权", measure_label(c), pool_col)
+            elif src == "加权方式":
+                name, _, wn = c.partition("，")
+                w = {v: key for key, v in WEIGHTING_NAMES.items()}[wn]
+                if w == "equal":
+                    continue
+                is_pool = name in POOL_NAMES.values()
+                pool_col = None if is_pool else f"{POOL_NAMES[POOL_FOR[w]]}，{WEIGHTING_NAMES[POOL_FOR[w]]}"
+                cols[c] = (name, wn, measure_label(name), pool_col)
+            else:
+                name, _, m = c.partition("，")
+                if c == POOL or m == "主口径":
+                    continue
+                cols[c] = (name, "等权", m, POOL)
+        out.append((src, t, cols))
+    return out
+
+
+def main_risk():
+    """各频率、各加权方式的各组合和股票池、分歧度量对照的组合和Ridge三类信息集的风险指标，写到RISK_DIR。"""
+    RISK_DIR.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for src, t, cols in risk_sources():
+        for freq, g in t.groupby("频率", sort=False):
+            k = 12 // FREQS[freq][2]
+            g = g.set_index("建仓日")
+            for c, (name, wn, m, pool_col) in cols.items():
+                net = g[c].dropna()
+                if net.empty:   # Ridge没有年度
+                    continue
+                if len(net) != len(g):
+                    raise ValueError(f"{src}{freq}{c}缺部分建仓日的收益")
+                rows.append({"频率": freq, "来源": src, "组合": name, "加权方式": wn, "分歧度量": m,
+                             "对应股票池": "—" if pool_col is None else pool_col.partition("，")[0], "期数": len(net),
+                             **risk_metrics(net, g["中证800全收益"], None if pool_col is None else g[pool_col], k)})
+    risk = pd.DataFrame(rows)
+    order = {f: i for i, f in enumerate(FREQS)}
+    risk = risk.sort_values("频率", key=lambda x: x.map(order), kind="stable").reset_index(drop=True)
+    risk.to_csv(RISK_DIR / "risk.csv", index=False)
+    write_risk_summary(risk)
+    print(f"结果写到{RISK_DIR}")
+
+
+def write_risk_summary(risk: pd.DataFrame):
+    def view(t):
+        t = t.copy()
+        for c in RISK_PCT:
+            t[c] = t[c] * 100
+        t = t.drop(columns=["频率", "来源"]).astype(object).where(t.drop(columns=["频率", "来源"]).notna(), "—")
+        return t.rename(columns={c: f"{c}(%)" for c in RISK_PCT})
+
+    q = risk[risk["频率"] == "季度"].set_index(["组合", "加权方式", "分歧度量"])
+    pools = [f"- {p}：年化波动率{100 * q.loc[(p, w, '—'), '年化波动率']:.2f}%，下行波动率{100 * q.loc[(p, w, '—'), '下行波动率']:.2f}%，"
+             f"贝塔{q.loc[(p, w, '—'), '贝塔']:.2f}，相对中证800跟踪误差{100 * q.loc[(p, w, '—'), '相对中证800跟踪误差']:.2f}%，"
+             f"最大回撤{100 * q.loc[(p, w, '—'), '最大回撤']:.2f}%，最差一季{100 * q.loc[(p, w, '—'), '最差一期收益']:.2f}%。"
+             for p, w in [(POOL_NAMES[k], WEIGHTING_NAMES[k]) for k in POOL_NAMES]]
+    ridge_freqs = [f for f in FREQS if risk.loc[risk["频率"] == f, "组合"].str.startswith("Ridge").any()]
+    sections = []
+    for freq in FREQS:
+        t = risk[risk["频率"] == freq]
+        sections += [f"### {freq}", "", f"每年{12 // FREQS[freq][2]}期，共{int(t['期数'].iloc[0])}期。", "",
+                     to_markdown(view(t), 2), ""]
+    lines = [
+        "# 第二轮：组合的风险指标",
+        "",
+        "由`code/run_single_signal.py --risk`生成，规则见`docs/adr/0008-single-signal-portfolios-against-equal-weight-pool.md`"
+        "的“组合的风险指标”一节。这是对已有组合的描述，不做检验。逐期收益取自`results/single_signal/`、`weighting/`和"
+        "`measures/`下已提交的`returns_by_period.csv`，都是主口径成本下扣费后的收益。",
+        "",
+        "## 季度建仓的三种股票池",
+        "",
+        *pools,
+        "",
+        "## 各频率的风险指标",
+        "",
+        "年化波动率为逐期收益的样本标准差乘每年期数的平方根；下行波动率为各期收益中低于0的部分（高于0的记为0）的均方根，"
+        "同样年化；贝塔为逐期收益对中证800全收益指数持有期收益回归的斜率；跟踪误差为逐期收益差的样本标准差，年化；"
+        "最大回撤按建仓日净值计，起点为1；最差一期为逐期收益的最小值。“对应股票池”：等权组合、按信号加权的组合和Ridge"
+        "对应等权股票池，按市值和按风险加权的组合对应同样加权的股票池，股票池自己记为短横线。",
+        "",
+        *sections,
+        "## ADR没有写到、由本次运行拍板的细节",
+        "",
+        "- 只报主口径成本下的逐期收益；成本加倍的逐期收益没有保存，不报。",
+        "- 回撤和收益都按建仓日的期末净值计，期内的回撤看不到，季度和年度的最大回撤因此偏小。",
+        "- 分歧度量对照的组合也一并报告（来源为“分歧度量”），主口径度量的组合与等权来源相同，不重复列出。",
+        f"- Ridge三类信息集来自实验四、六的重跑，有{'、'.join(ridge_freqs)}两种频率。" if len(ridge_freqs) == 2 else
+        f"- Ridge三类信息集来自实验四、六的重跑，频率为{'、'.join(ridge_freqs)}。",
+        "",
+    ]
+    (RISK_DIR / "summary.md").write_text("\n".join(lines), encoding="utf-8")
+
 
 if __name__ == "__main__":
-    main_weighting() if "--weighting" in sys.argv[1:] else main()
+    ENTRIES = {"--weighting": main_weighting, "--measures": main_measures, "--risk": main_risk}
+    args = sys.argv[1:]
+    if len(args) > 1 or (args and args[0] not in ENTRIES):
+        sys.exit(f"用法：run_single_signal.py [{' | '.join(ENTRIES)}]，不带参数时运行等权的第二轮")
+    (ENTRIES[args[0]] if args else main)()
