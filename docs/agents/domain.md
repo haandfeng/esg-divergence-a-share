@@ -15,7 +15,8 @@
 ├── GLOSSARY.md
 ├── docs/adr/
 │   ├── 0006-multi-agency-ratings-and-availability.md
-│   └── 0007-quarterly-rebalancing-and-experiments.md
+│   ├── 0007-quarterly-rebalancing-and-experiments.md
+│   └── 0008-single-signal-portfolios-against-equal-weight-pool.md
 └── code/
 ```
 
