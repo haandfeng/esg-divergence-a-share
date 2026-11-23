@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: done
 
 # 31: 评级分歧与之后的波动
 
@@ -8,10 +8,12 @@ Status: ready-for-agent
 
 **Blocked by:** 无，可以立即开始
 
-- [ ] 按ADR 0009的判断规则写出结论句
-- [ ] 之后的波动按股票代码对齐，有测试覆盖
-- [ ] 审查后已提交
+- [x] 按ADR 0009的判断规则写出结论句
+- [x] 之后的波动按股票代码对齐，有测试覆盖
+- [x] 审查后已提交
 
 ## Comments
 
 2026-11-23开会话运行，中途因用量上限中断，恢复后正在等审查。
+
+2026-11-23完成，提交`2846ea0`，结果在`results/div_volatility/summary.md`，主会话核对过。
