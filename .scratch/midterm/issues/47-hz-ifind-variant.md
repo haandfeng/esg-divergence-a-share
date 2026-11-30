@@ -1,4 +1,4 @@
-Status: in-progress
+Status: done
 
 # 47: 华证换成iFinD等级的数据稳健性变体
 
@@ -7,8 +7,8 @@ Status: in-progress
 **Blocked by:** 33
 
 - [x] 做法先写进ADR 0010
-- [ ] 结果目录有summary.md，主口径重算与已提交结果一致
-- [ ] 实验记录条目和做法累计数已更新，审查后已提交
+- [x] 结果目录有summary.md，主口径重算与已提交结果一致
+- [x] 实验记录条目和做法累计数已更新，审查后已提交
 
 ## Comments
 

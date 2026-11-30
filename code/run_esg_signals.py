@@ -47,9 +47,12 @@ def label(col: str) -> str:
     return f"{NAMES[base]}，{VERSIONS['_neu' if col.endswith('_neu') else '']}"
 
 
-def load(suffix: str = "", start: pd.Period | None = None) -> pd.DataFrame:
-    """共同有效样本，合并收益和传统因子，加上四个信号的行业规模中性版本。"""
-    m = pd.read_parquet(PROCESSED / "esg_measures.parquet")
+def load(suffix: str = "", start: pd.Period | None = None, measures: pd.DataFrame | None = None) -> pd.DataFrame:
+    """共同有效样本，合并收益和传统因子，加上四个信号的行业规模中性版本。
+
+    measures默认读esg_measures.parquet；数据稳健性变体（run_hz_ifind.py）传入自己算的同格式度量。
+    """
+    m = pd.read_parquet(PROCESSED / "esg_measures.parquet") if measures is None else measures
     m = m[["month_end", "code", f"in_common{suffix}", *[s + suffix for s in SIGNALS]]]
     m = m.rename(columns={c + suffix: c for c in ["in_common", *SIGNALS]})
     p = pd.read_parquet(PROCESSED / "monthly_panel.parquet",

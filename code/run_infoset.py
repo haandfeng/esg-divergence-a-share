@@ -48,10 +48,11 @@ VARIANTS = {"": "主口径", "_hz2m": "华证期末后第二个月末起用", "_
 MEASURES = {"div_sd": "主度量div_sd", "div_resid": "辅助一div_resid", "div_fm": "辅助二div_fm"}
 
 
-def load() -> pd.DataFrame:
-    """建仓日的月度面板合并ESG度量，只留研究样本。"""
+def load(measures: pd.DataFrame | None = None) -> pd.DataFrame:
+    """建仓日的月度面板合并ESG度量，只留研究样本。measures默认读esg_measures.parquet。"""
     panel = pd.read_parquet(PROCESSED / "monthly_panel.parquet")
-    measures = pd.read_parquet(PROCESSED / "esg_measures.parquet")
+    if measures is None:
+        measures = pd.read_parquet(PROCESSED / "esg_measures.parquet")
     df = panel.merge(measures, on=["month_end", "code"], how="inner")
     dates = rebalance_dates(df["month_end"].unique(), FIRST, LAST)
     return df[df["month_end"].isin(dates) & df["sample"]].reset_index(drop=True)

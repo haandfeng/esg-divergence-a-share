@@ -65,13 +65,16 @@ FREQS = {"季度": ((1, 4, 7, 10), "2025-10", 3), "月度": (tuple(range(1, 13))
 TESTED = ["季度", "月度"]   # 年度只作描述
 
 
-def load_common() -> pd.DataFrame:
-    """2019年1月至2025年12月每个月末的共同有效样本，加上ESG评分水平和评级分歧的行业规模中性值。"""
+def load_common(measures: pd.DataFrame | None = None) -> pd.DataFrame:
+    """2019年1月至2025年12月每个月末的共同有效样本，加上ESG评分水平和评级分歧的行业规模中性值。
+
+    measures默认读esg_measures.parquet，传入时需有同名列。
+    """
     panel = pd.read_parquet(PROCESSED / "monthly_panel.parquet",
                             columns=["month_end", "code", "sample", "can_buy", "industry", "ln_mcap", "vol_20d",
                                      "ret_next", "ret_3m"])
-    m = pd.read_parquet(PROCESSED / "esg_measures.parquet", columns=["month_end", "code", "in_common", "esg_level",
-                                                                     "div_sd", "div_resid", "div_fm"])
+    cols = ["month_end", "code", "in_common", "esg_level", "div_sd", "div_resid", "div_fm"]
+    m = pd.read_parquet(PROCESSED / "esg_measures.parquet", columns=cols) if measures is None else measures[cols]
     df = m[m["in_common"]].merge(panel, on=["month_end", "code"], how="left", validate="1:1")
     if (df["sample"] != True).any():  # noqa: E712，合并不上的为缺失
         raise ValueError("共同有效样本里有股票月份不在研究样本中")

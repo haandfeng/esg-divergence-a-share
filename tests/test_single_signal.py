@@ -222,3 +222,43 @@ def test_downside_volatility_and_beta_by_hand():
     # 第一期就下跌：[−0.10, 0.05, 0.05, 0.05]，从起点1回落10%；峰值不含起点1时最大回撤会是0
     r3 = pd.Series([-0.10, 0.05, 0.05, 0.05], index=idx)
     assert risk_metrics(r3, b, pool=None, k=4)["最大回撤"] == pytest.approx(0.10)
+
+
+def _industry_sample():
+    # 一个建仓日：行业A有5只（信号1至5），行业B有2只（不到5只，整个持有），A3月末涨停不可买
+    d = pd.Timestamp("2021-01-29")
+    rows = [("a1", "A", 1.0, 1.0), ("a2", "A", 2.0, 2.0), ("a3", "A", 0.0, 1.0), ("a4", "A", 4.0, 1.0),
+            ("a5", "A", 5.0, 1.0), ("a6", "A", 6.0, 1.0), ("b1", "B", 9.0, 2.0), ("b2", "B", 8.0, 2.0)]
+    df = pd.DataFrame([{"month_end": d, "code": c, "industry": i, "sig": s, "ln_mcap": np.log(mc),
+                        "can_buy": c != "a3", "vol_20d": 0.02} for c, i, s, mc in rows])
+    return df, pd.Series([False], index=[d])
+
+
+def test_within_industry_weights_equal_hand_computed():
+    from single_signal import within_industry_weights
+    df, flips = _industry_sample()
+    out = within_industry_weights(df, "sig", flips).set_index("code")["weight"]
+    # 可买入7只：A有5只（a1,a2,a4,a5,a6），B有2只。等权股票池行业权重A=5/7、B=2/7。
+    # A挑信号最低的round(0.2×5)=1只即a1，权重5/7；B不到5只，b1、b2各1/7
+    assert out.to_dict() == pytest.approx({"a1": 5 / 7, "b1": 1 / 7, "b2": 1 / 7})
+
+
+def test_within_industry_weights_mcap_keeps_industry_mcap_share():
+    from single_signal import within_industry_weights
+    df, flips = _industry_sample()
+    flips[:] = True   # 翻转：A挑信号最高的a6
+    out = within_industry_weights(df, "sig", flips, weighting="mcap").set_index("code")["weight"]
+    # 可买入股票流通市值：A为1+2+1+1+1=6，B为2+2=4，合计10；A行业权重0.6全给a6，b1、b2各0.2
+    assert out.to_dict() == pytest.approx({"a6": 0.6, "b1": 0.2, "b2": 0.2})
+
+
+def test_industry_deviation_half_sum():
+    from single_signal import industry_deviation
+    d = pd.Timestamp("2021-01-29")
+    ind = pd.DataFrame({"month_end": d, "code": ["x", "y", "z"], "industry": ["A", "A", "B"]})
+    port = pd.DataFrame({"month_end": d, "code": ["x"], "weight": [1.0]})
+    pool = pd.DataFrame({"month_end": d, "code": ["x", "y", "z"], "weight": [0.25, 0.25, 0.5]})
+    t = industry_deviation(port, pool, ind).set_index("industry")
+    # A：1−0.5=0.5，B：0−0.5=−0.5，偏离度(0.5+0.5)/2=0.5
+    assert t["权重差"].to_dict() == pytest.approx({"A": 0.5, "B": -0.5})
+    assert t["权重差"].abs().sum() / 2 == pytest.approx(0.5)

@@ -163,3 +163,47 @@ def compound_returns(monthly: pd.DataFrame, keys: pd.DataFrame, horizon: int, ca
         total = (1 + r).prod() - 1
         out.append(pd.DataFrame({"month_end": d, "code": total.index, "ret_h": total.to_numpy()}))
     return pd.concat(out, ignore_index=True)
+
+
+MIN_INDUSTRY = 5   # 行业内选股：股票池内不到这么多只的行业不选股，整个行业持有（ADR 0012）
+
+
+def within_industry_weights(df: pd.DataFrame, signal: str, flipped: pd.Series, frac: float = TOP_FRAC,
+                            weighting: str = "equal", min_n: int = MIN_INDUSTRY) -> pd.DataFrame:
+    """行业内选股，规则见docs/adr/0012-within-industry-selection.md。
+
+    每个建仓日在可买入的股票（can_buy为真）中，按industry分组：只数不少于min_n的行业，在行业内按signal挑偏好低的一端
+    frac（翻转时偏好高的一端），只数和同分排序同signal_weights；不到min_n只的行业全部持有。各行业合计权重与同样加权的
+    股票池（pool_weights）相同，行业内按weighting（equal或mcap）分配。返回month_end、code、weight。
+    """
+    if weighting not in ("equal", "mcap"):
+        raise ValueError("行业内选股只做等权和按市值加权")
+    out = []
+    for m, g in df[df["can_buy"]].groupby("month_end"):
+        if g[signal].isna().any() or g["industry"].isna().any():
+            raise ValueError(f"{m:%Y-%m-%d}有可买入股票缺信号或行业")
+        pool = _weigh(g, weighting).set_index("code")["weight"]
+        ind_w = pool.groupby(g.set_index("code")["industry"]).sum()
+        for ind, h in g.groupby("industry"):
+            if len(h) >= min_n:
+                n = max(1, round(frac * len(h)))
+                key = h[signal] if bool(flipped.loc[m]) else -h[signal]
+                h = h.assign(_key=key).sort_values(["_key", "code"], ascending=[False, True]).head(n)
+            w = _weigh(h, weighting)
+            out.append(w.assign(weight=w["weight"] * ind_w[ind], month_end=m))
+    return pd.concat(out, ignore_index=True)[["month_end", "code", "weight"]]
+
+
+def industry_deviation(port: pd.DataFrame, pool: pd.DataFrame, industry: pd.DataFrame) -> pd.DataFrame:
+    """组合与股票池每个建仓日各行业的权重和差。port、pool：month_end、code、weight；industry：month_end、code、industry。
+
+    返回month_end、industry、组合权重、股票池权重、权重差；行业偏离度为同一建仓日权重差绝对值之和除以2。
+    """
+    def by_ind(w):
+        x = w.merge(industry, on=["month_end", "code"], how="left", validate="1:1")
+        if x["industry"].isna().any():
+            raise ValueError("有持仓缺行业")
+        return x.groupby(["month_end", "industry"])["weight"].sum()
+    t = pd.concat({"组合权重": by_ind(port), "股票池权重": by_ind(pool)}, axis=1).fillna(0.0)
+    t["权重差"] = t["组合权重"] - t["股票池权重"]
+    return t.reset_index()
