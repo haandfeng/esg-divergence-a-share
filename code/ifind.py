@@ -97,3 +97,63 @@ def load_index_weights() -> pd.DataFrame:
     if out["code"].isna().any() or out.duplicated(["month_end", "code"]).any():
         raise ValueError("中证800权重有无法转换的代码或重复行")
     return out
+
+
+# ---------- ADR 0013：中诚信、秩鼎、同花顺 ----------
+
+ZCX_GRADES = ["C", "CC", "CCC", "B-", "B", "B+", "BB-", "BB", "BB+", "BBB-", "BBB", "BBB+",
+              "A-", "A", "A+", "AA-", "AA", "AA+", "AAA"]
+# 第一条可用评级的期末月份，依据见docs/data-notes.md“iFinD另取的三家评级”
+EXTRA_FIRST = {"ths": pd.Period("2022-09", "M"), "zcx": pd.Period("2021-12", "M"), "zd": pd.Period("2022-06", "M")}
+EXTRA_NAMES = {"ths": "同花顺", "zcx": "中诚信", "zd": "秩鼎"}
+THS_LAG = {3: 2, 6: 3, 9: 2, 12: 5}   # 报告期月份到起用月份：一季报5月末、中报9月末、三季报11月末、年报次年5月末
+
+
+def extra_available(agency: str, period_end: pd.Series) -> pd.Series:
+    """三家评级的起用月份（ADR 0013）。同花顺按报告期月份查THS_LAG，中诚信第t年加7个月，秩鼎季末期次加1个月。"""
+    if agency == "ths":
+        lag = period_end.dt.month.map(THS_LAG)
+        if lag.isna().any():
+            raise ValueError("同花顺报告期不是季末")
+        return pd.Series([p + int(k) for p, k in zip(period_end, lag)], index=period_end.index)
+    if agency == "zcx":
+        return period_end + 7
+    if agency == "zd":
+        return period_end + 1
+    raise ValueError(f"未知机构{agency}")
+
+
+def load_extra_agency(agency: str) -> pd.DataFrame:
+    """读一家iFinD评级，返回agency、code、period_end、available_month、score，只留EXTRA_FIRST及以后的期次。"""
+    folder, col, scale = {"ths": ("同花顺ESG", "同花顺ESG总评分", None),
+                          "zcx": ("中诚信ESG", "中诚信ESG评级", ZCX_GRADES),
+                          "zd": ("秩鼎ESG", "秩鼎ESG评级", HZ_GRADES)}[agency]
+    files = sorted((IFIND / folder).glob("*.xlsx"))
+    t = drop_renamed_duplicates(pd.concat([read_ifind_table(f) for f in files], ignore_index=True))
+    if scale is None:
+        score = pd.to_numeric(t[col], errors="coerce")
+    else:
+        order = {g: i + 1 for i, g in enumerate(scale)}
+        score = t[col].astype("string").str.strip().map(order).astype(float)
+    out = pd.DataFrame({"agency": agency, "code": ifind_to_bs(t["证券代码"]),
+                        "period_end": parse_ifind_date(t["日期"]).dt.to_period("M"), "score": score})
+    out = out.dropna(subset=["code", "score"])
+    out = out[out["period_end"] >= EXTRA_FIRST[agency]].reset_index(drop=True)
+    if out.duplicated(["code", "period_end"]).any():
+        raise ValueError(f"{agency}同一股票同一期有多条")
+    out["available_month"] = extra_available(agency, out["period_end"])
+    return out
+
+
+def latest_by_available(r: pd.DataFrame, months) -> pd.DataFrame:
+    """每个月末、每家机构起用月份不晚于该月的最新一期，股票在这一期没有评级就视为没有，与build_ratings.latest_available
+    的规则相同，只是起用月份已逐行给出。r：agency、code、period_end、available_month、score。返回month加r的各列。"""
+    out = []
+    for agency, g in r.groupby("agency"):
+        periods = g.drop_duplicates("period_end").set_index("period_end")["available_month"].sort_index()
+        for m in months:
+            usable = periods[periods <= m]
+            if len(usable):
+                out.append(g[g["period_end"] == usable.index[-1]].assign(month=m))
+    cols = ["month", "agency", "code", "period_end", "available_month", "score"]
+    return pd.concat(out, ignore_index=True)[cols] if out else pd.DataFrame(columns=cols)

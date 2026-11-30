@@ -16,7 +16,7 @@ CLAUDE.md会自动加载，按其中“动手前读什么”的顺序读文件�
 
 ## 要做的实验
 
-都是事后加做。前三项2026-11-30已完成：ADR 0010至0012，结果在`results/hz_ifind/`、`results/index_enhancement/`、`results/within_industry/`，结论见`docs/experiment-log.md`末尾三节，新阶段累计16种做法。iFinD另取的中诚信、秩鼎、同花顺三家能否加进机构组合，发布起点已核实一部分，见`docs/data-notes.md`和任务48，等作者决定。
+都是事后加做。前三项2026-11-30已完成：ADR 0010至0012，结果在`results/hz_ifind/`、`results/index_enhancement/`、`results/within_industry/`。iFinD另取的中诚信、秩鼎、同花顺三家加进机构组合的九家变体也已完成：ADR 0013，结果在`results/extra_agencies/`。结论见`docs/experiment-log.md`末尾四节，新阶段累计17种做法。
 
 1. **华证改用iFinD等级的数据稳健性变体。**用于回答“你们的华证和同花顺对不上”。iFinD只有等级，要先定等级怎么换成和XC1综合得分同一刻度（见ADR 0006的刻度统一），期次对应是iFinD季末对XC1早两个月的一期，起用规则不变。只重跑主检验（实验二、实验四的主检验，和第二轮的主要组合），与原结果并列报告。
 2. **指数增强，任务38**（`.scratch/midterm/issues/38-index-enhancement.md`）。权重用F9那两个文件。

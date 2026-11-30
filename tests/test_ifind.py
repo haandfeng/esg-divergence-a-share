@@ -54,3 +54,25 @@ def test_hz_grade_ordinal_low_to_high():
 def test_hz_period_end_is_two_months_before_quarter_end(quarter_end, xc1):
     # iFinD季末期次对应XC1早两个月的一期
     assert hz_period_end(pd.Series([pd.Timestamp(quarter_end)])).iloc[0] == pd.Period(xc1, "M")
+
+
+def test_extra_available_rules():
+    from ifind import extra_available
+    ths = extra_available("ths", pd.Series(pd.PeriodIndex(["2022-09", "2022-12", "2023-03", "2023-06"], freq="M")))
+    # 三季报11月末，年报次年5月末，一季报5月末，中报9月末
+    assert ths.astype(str).tolist() == ["2022-11", "2023-05", "2023-05", "2023-09"]
+    assert str(extra_available("zcx", pd.Series([pd.Period("2021-12", "M")])).iloc[0]) == "2022-07"
+    assert str(extra_available("zd", pd.Series([pd.Period("2022-06", "M")])).iloc[0]) == "2022-07"
+
+
+def test_latest_by_available_picks_latest_usable_period_without_carrying_stocks():
+    from ifind import latest_by_available
+    P = lambda s: pd.Period(s, "M")  # noqa: E731
+    r = pd.DataFrame({"agency": "ths", "code": ["a", "b", "a"],
+                      "period_end": [P("2022-09"), P("2022-09"), P("2022-12")],
+                      "available_month": [P("2022-11"), P("2022-11"), P("2023-05")], "score": [1.0, 2.0, 3.0]})
+    out = latest_by_available(r, [P("2022-10"), P("2023-04"), P("2023-05")])
+    # 2022-10还没有可用的；2023-04用2022-09期（a、b）；2023-05换成2022-12期，b在这一期没有评级就没有
+    assert out[out["month"] == P("2023-04")]["score"].tolist() == [1.0, 2.0]
+    assert out[out["month"] == P("2023-05")][["code", "score"]].values.tolist() == [["a", 3.0]]
+    assert (out["month"] != P("2022-10")).all()
