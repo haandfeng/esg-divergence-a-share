@@ -34,6 +34,13 @@ def test_drop_renamed_duplicates_keeps_baostock_code_only_when_both_exist():
     assert list(zip(out["证券代码"], out["日期"])) == [("300114.SZ", "20190630"), ("302132.SZ", "20190930")]
 
 
+def test_drop_renamed_duplicates_treats_both_date_formats_as_same_day():
+    # 两个文件日期写法不同：20190630和2019-06-30是同一期，新代码那行要删掉
+    t = pd.DataFrame({"证券代码": ["300114.SZ", "302132.SZ"], "日期": ["20190630", "2019-06-30"],
+                      "华证ESG评级": ["B", "BB"]})
+    assert drop_renamed_duplicates(t)["证券代码"].tolist() == ["300114.SZ"]
+
+
 def test_hz_grade_ordinal_low_to_high():
     # C最低为1，AAA最高为9；空值和不认识的等级为缺失
     out = hz_grade_ordinal(pd.Series(["C", "CC", "CCC", "B", "BB", "BBB", "A", "AA", "AAA", None, "X"]))

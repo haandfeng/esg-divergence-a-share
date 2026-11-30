@@ -52,10 +52,14 @@ def parse_ifind_date(s: pd.Series) -> pd.Series:
 
 
 def drop_renamed_duplicates(t: pd.DataFrame) -> pd.DataFrame:
-    """同一日期新旧代码都有记录时（如华证表里302132.SZ和300114.SZ并存），删掉新代码那一行，保留BaoStock用的代码。"""
+    """同一日期新旧代码都有记录时（如华证表里302132.SZ和300114.SZ并存），删掉新代码那一行，保留BaoStock用的代码。
+
+    日期先按parse_ifind_date统一，20251231和2025-12-31算同一天。
+    """
     num = t["证券代码"].str[:6]
-    old = set(zip(num, t["日期"]))
-    renamed = num.isin(list(RENAMED)) & pd.Series([(RENAMED.get(n), d) in old for n, d in zip(num, t["日期"])],
+    dates = parse_ifind_date(t["日期"])
+    old = set(zip(num, dates))
+    renamed = num.isin(list(RENAMED)) & pd.Series([(RENAMED.get(n), d) in old for n, d in zip(num, dates)],
                                                  index=t.index)
     return t[~renamed].reset_index(drop=True)
 
