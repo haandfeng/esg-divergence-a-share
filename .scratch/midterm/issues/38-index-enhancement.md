@@ -1,4 +1,4 @@
-Status: needs-triage
+Status: in-progress
 
 # 38: 指数增强
 
@@ -6,5 +6,5 @@ Status: needs-triage
 
 **Blocked by:** 33
 
-- [ ] 做法先写定再运行，包括加减仓的幅度和跟踪误差的上限
+- [x] 做法先写定再运行，包括加减仓的幅度和跟踪误差的上限，见ADR 0011
 - [ ] 扣费后的超额收益、信息比率和跟踪误差已报告
