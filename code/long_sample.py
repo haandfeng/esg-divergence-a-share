@@ -37,8 +37,25 @@ def compare_overlap(new: pd.DataFrame, old: pd.DataFrame, keys: list[str], start
             differ = ~both_na & (a.astype(object) != b.astype(object))
             row["最大绝对差"] = np.nan
         row["不同的行数"] = int(differ.sum())
+        row["一边缺失的行数"] = int((a.isna() != b.isna()).sum())
         rows.append(row)
     out = pd.DataFrame(rows)
     out.attrs["只在一边的行数"] = one_side
     out.attrs["共同行数"] = len(m)
     return out
+
+
+def overlap_failures(table: pd.DataFrame, tol: float, ignore: list[str] = ()) -> list[str]:
+    """compare_overlap结果里不合格的列名。
+
+    数值列最大绝对差超过tol、其他列有不同的行、任何列有一边缺失的行，都算不合格；ignore里的列不看。
+    有只在一边出现的行时，结果里加“只在一边的行”。
+    """
+    bad = []
+    for _, r in table[~table["列"].isin(ignore)].iterrows():
+        numeric = pd.notna(r["最大绝对差"])
+        if r["一边缺失的行数"] > 0 or (numeric and r["最大绝对差"] > tol) or (not numeric and r["不同的行数"] > 0):
+            bad.append(r["列"])
+    if table.attrs.get("只在一边的行数", 0):
+        bad.append("只在一边的行")
+    return bad

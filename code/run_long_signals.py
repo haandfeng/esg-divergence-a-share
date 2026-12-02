@@ -17,6 +17,7 @@ import pandas as pd
 
 import run_esg_signals as exp2
 import run_single_signal as ss
+from build_ratings import AGENCY_NAMES
 from common import PROCESSED, ROOT
 from factor_tests import monthly_ic
 from long_sample import LONG_FIRST, MAIN_FIRST
@@ -29,6 +30,14 @@ SEGMENTS = {"2015至2020年": ("2015-01", "2020-12", "2015_2020"), "2021年起":
 PORT_SEGMENTS = {"2016年1月至2020年10月": ("2016-01", "2020-10"), "2021年1月至2025年10月": ("2021-01", None)}
 WEIGHTINGS = {"equal": "等权", "mcap": "按市值加权"}
 FREQ = "季度"
+
+
+def agency_starts(pit: pd.DataFrame, before: pd.Period = MAIN_FIRST) -> str:
+    """主口径时点评级里，before以前就有评级的机构和各自第一次有评级的月份，写成一句话。"""
+    first = pit[pit["variant"] == "main"].groupby("agency")["month_end"].min().dt.to_period("M")
+    first = first[first < before].sort_values(kind="stable")
+    parts = [f"{AGENCY_NAMES[a]}从{p.year}年{p.month}月末起" for a, p in first.items()]
+    return f"{before.year}年以前有评级的机构：" + "，".join(parts) + "。"
 
 
 def between(df: pd.DataFrame, first: str, last: str) -> pd.DataFrame:
@@ -145,11 +154,12 @@ def main():
                  (seg_tab, "segments.csv"), (perf, "portfolio_performance.csv"), (diffs, "portfolio_vs_pool.csv"),
                  (dirs, "directions.csv")]:
         t.to_csv(OUT_DIR / f, index=False)
-    write_summary(cov, check, ic_tab, seg_tab, perf, diffs, dirs)
+    pit = pd.read_parquet(PROCESSED / "ratings_pit_long.parquet", columns=["variant", "agency", "month_end"])
+    write_summary(cov, check, ic_tab, seg_tab, perf, diffs, dirs, agency_starts(pit))
     print(f"结果写到{OUT_DIR}")
 
 
-def write_summary(cov, check, ic_tab, seg_tab, perf, diffs, dirs):
+def write_summary(cov, check, ic_tab, seg_tab, perf, diffs, dirs, agencies):
     old = main_portfolios()
     cols = ["时段", "族", "组合", "期数", "每期收益差均值", "为正期数", "NW_t值", "单独p值", "RW_p值"]
     dv = pd.concat([diffs[cols], old[cols]], ignore_index=True).rename(columns={"族": "加权方式"})
@@ -171,7 +181,7 @@ def write_summary(cov, check, ic_tab, seg_tab, perf, diffs, dirs):
         "",
         "## 样本",
         "",
-        "按ADR 0014，2019年以前只有华证、盟浪、彭博和2016年起的商道融绿可用；平均机构数为共同有效样本里每只股票有评级的机构数。",
+        f"{agencies}平均机构数为共同有效样本里每只股票有评级的机构数。",
         "",
         to_markdown(cov, 2),
         "",

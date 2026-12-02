@@ -168,3 +168,36 @@ def test_compute_measures_allows_a_month_without_common_sample():
     assert out["n_agencies"].tolist() == [2]
     assert not out["in_common"].any()
     assert out["div_sd"].isna().all()
+
+
+def test_overlap_failures_applies_tolerance_and_ignores_columns():
+    from long_sample import overlap_failures
+    old = pd.DataFrame({"month_end": pd.to_datetime(["2019-01-31"] * 2), "code": ["a", "b"],
+                        "x": [1.0, 2.0], "days": [10, 20], "name": ["甲", "乙"]})
+    new = old.assign(x=[1.0, 2.0 + 1e-14], days=[30, 40])
+    t = compare_overlap(new, old, ["month_end", "code"], start="2019-01")
+    assert overlap_failures(t, 1e-10, ["days"]) == []
+    assert overlap_failures(t, 0.0, ["days"]) == ["x"]
+    assert overlap_failures(t, 1e-10) == ["days"]
+    t2 = compare_overlap(new.assign(name=["甲", "丙"]), old, ["month_end", "code"], start="2019-01")
+    assert overlap_failures(t2, 1e-10, ["days"]) == ["name"]
+    t4 = compare_overlap(new.assign(x=[1.0, None]), old, ["month_end", "code"], start="2019-01")
+    assert overlap_failures(t4, 1e-10, ["days"]) == ["x"]
+    t3 = compare_overlap(new.iloc[:1], old, ["month_end", "code"], start="2019-01")
+    assert overlap_failures(t3, 1e-10, ["days"]) == ["只在一边的行"]
+
+
+def test_agency_starts_lists_agencies_rated_before_main_sample():
+    from run_long_signals import agency_starts
+    pit = pd.DataFrame({"variant": ["main", "main", "main", "main", "lag1q"],
+                        "agency": ["hz", "sd", "sd", "wind", "ftse"],
+                        "month_end": pd.to_datetime(["2015-01-30", "2016-02-29", "2016-01-29", "2022-01-28",
+                                                     "2015-01-30"])})
+    assert agency_starts(pit) == "2019年以前有评级的机构：华证从2015年1月末起，商道融绿从2016年1月末起。"
+
+
+def test_rules_text_follows_checks():
+    from check_long_overlap import rules_text
+    checks = [("daily", ["date", "code"], "date", 1e-10, [], True),
+              ("esg_measures", ["month_end", "code"], "month_end", 0.0, ["x"], False)]
+    assert rules_text(checks) == "daily允许1e-10以内的浮点差，只比较主样本里有的股票；esg_measures要求完全相同，不比较x。"
