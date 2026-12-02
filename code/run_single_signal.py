@@ -65,12 +65,13 @@ FREQS = {"季度": ((1, 4, 7, 10), "2025-10", 3), "月度": (tuple(range(1, 13))
 TESTED = ["季度", "月度"]   # 年度只作描述
 
 
-def load_common(measures: pd.DataFrame | None = None) -> pd.DataFrame:
-    """2019年1月至2025年12月每个月末的共同有效样本，加上ESG评分水平和评级分歧的行业规模中性值。
+def load_common(measures: pd.DataFrame | None = None, panel_file: str = "monthly_panel.parquet",
+                start: str = DIRECTION_START) -> pd.DataFrame:
+    """start（默认2019年1月）至2025年12月每个月末的共同有效样本，加上ESG评分水平和评级分歧的行业规模中性值。
 
-    measures默认读esg_measures.parquet，传入时需有同名列。
+    measures默认读esg_measures.parquet，传入时需有同名列。补充样本传入长样本的度量、面板文件名和2015-01。
     """
-    panel = pd.read_parquet(PROCESSED / "monthly_panel.parquet",
+    panel = pd.read_parquet(PROCESSED / panel_file,
                             columns=["month_end", "code", "sample", "can_buy", "industry", "ln_mcap", "vol_20d",
                                      "ret_next", "ret_3m"])
     cols = ["month_end", "code", "in_common", "esg_level", "div_sd", "div_resid", "div_fm"]
@@ -79,7 +80,7 @@ def load_common(measures: pd.DataFrame | None = None) -> pd.DataFrame:
     if (df["sample"] != True).any():  # noqa: E712，合并不上的为缺失
         raise ValueError("共同有效样本里有股票月份不在研究样本中")
     p = df["month_end"].dt.to_period("M")
-    df = df[(p >= pd.Period(DIRECTION_START, "M")) & (p <= pd.Period("2025-12", "M"))].reset_index(drop=True)
+    df = df[(p >= pd.Period(start, "M")) & (p <= pd.Period("2025-12", "M"))].reset_index(drop=True)
     df["lv_neu"] = neutralize(df, "esg_level")
     df["dv_neu"] = neutralize(df, "div_sd")
     df["dr_neu"] = neutralize(df, "div_resid")   # 辅助一、辅助二只用于分歧度量对照
@@ -89,20 +90,24 @@ def load_common(measures: pd.DataFrame | None = None) -> pd.DataFrame:
     return df
 
 
-def stock_monthly_returns(codes) -> tuple[pd.DataFrame, pd.DatetimeIndex]:
-    """这些股票在每个月末的下月收益，不限于当时的中证800成分，按factors.stock_monthly的同一规则从日线计算。"""
-    calendar = pd.DatetimeIndex(sorted(pd.read_parquet(PROCESSED / "monthly_panel.parquet",
+def stock_monthly_returns(codes, suffix: str = "") -> tuple[pd.DataFrame, pd.DatetimeIndex]:
+    """这些股票在每个月末的下月收益，不限于当时的中证800成分，按factors.stock_monthly的同一规则从日线计算。
+
+    suffix为"_long"时读补充样本的面板和日线。
+    """
+    calendar = pd.DatetimeIndex(sorted(pd.read_parquet(PROCESSED / f"monthly_panel{suffix}.parquet",
                                                        columns=["month_end"])["month_end"].unique()))
-    daily = pd.read_parquet(PROCESSED / "daily.parquet", filters=[("code", "in", sorted(codes))])
+    daily = pd.read_parquet(PROCESSED / f"daily{suffix}.parquet", filters=[("code", "in", sorted(codes))])
     parts = [stock_monthly(g, calendar)[["ret_next"]].assign(code=code).reset_index()
              for code, g in daily.groupby("code", sort=False)]
     return pd.concat(parts, ignore_index=True), calendar
 
 
-def freq_sample(df: pd.DataFrame, freq: str, monthly: pd.DataFrame, calendar) -> pd.DataFrame:
+def freq_sample(df: pd.DataFrame, freq: str, monthly: pd.DataFrame, calendar,
+                start: str = DIRECTION_START) -> pd.DataFrame:
     """某个频率的建仓日样本，持有期收益放在ret_h列。年度用月度收益连乘，季度、月度用月度面板的ret_3m、ret_next。"""
     months, last, horizon = FREQS[freq]
-    dates = rebalance_dates(df["month_end"].unique(), DIRECTION_START, last, months=months)
+    dates = rebalance_dates(df["month_end"].unique(), start, last, months=months)
     s = df[df["month_end"].isin(dates)].copy()
     if freq == "年度":
         s = s.merge(compound_returns(monthly, s[["month_end", "code"]], 12, calendar), on=["month_end", "code"])
@@ -114,21 +119,28 @@ def freq_sample(df: pd.DataFrame, freq: str, monthly: pd.DataFrame, calendar) ->
 
 
 def freq_setup(df: pd.DataFrame, freq: str, monthly: pd.DataFrame, calendar, bench_m: pd.Series,
-               signals: dict | None = None):
+               signals: dict | None = None, start: str = DIRECTION_START, eval_from: str = EVAL_FROM,
+               eval_to: str | None = None):
     """一个频率的建仓日样本、评估期、NW滞后阶数、基准和每个建仓日的方向，等权和加权方式对照共用。
 
     返回每年期数k、全部建仓日样本、评估期样本、评估期建仓日、滞后阶数（年度为None）、中证800全收益指数的
     持有期收益、{信号: 是否翻转}和方向表。signals为{信号列: flip_if}，默认是评级分歧主口径和ESG评分水平。
+    start为方向规则开始累计、建仓样本开始的月份；评估期为eval_from至eval_to（含），eval_to为None时到最后。
+    补充样本（ADR 0014）用start="2015-01"，分两段评估。
     """
     horizon = FREQS[freq][2]
     k = 12 // horizon
-    sample = freq_sample(df, freq, monthly, calendar)
-    evals = sample[sample["month_end"].dt.to_period("M") >= pd.Period(EVAL_FROM, "M")]
+    sample = freq_sample(df, freq, monthly, calendar, start=start)
+    period = sample["month_end"].dt.to_period("M")
+    keep = period >= pd.Period(eval_from, "M")
+    if eval_to is not None:
+        keep &= period <= pd.Period(eval_to, "M")
+    evals = sample[keep]
     dates = pd.DatetimeIndex(sorted(evals["month_end"].unique()))
     lags = None if freq not in TESTED else (nw_lags(len(dates)) if freq == "季度" else exp6.NW_LAGS_M)
     bench = quarterly_bench(bench_m, dates, horizon=horizon)
     signals = DEFAULT_SIGNALS if signals is None else signals
-    found = signal_flips(sample, signals, dates, horizon=horizon)
+    found = signal_flips(sample, signals, dates, horizon=horizon, start=start)
     flips, dir_tab = {}, pd.DataFrame({"频率": freq, "建仓日": dates.strftime("%Y-%m-%d")})
     for sig in signals:
         d = found[sig]["table"]

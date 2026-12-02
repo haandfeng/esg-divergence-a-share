@@ -107,10 +107,10 @@ def benchmark_problems(bench: pd.DataFrame, total_raw: pd.DataFrame) -> list[str
     return problems
 
 
-def load_daily_summary() -> pd.DataFrame:
-    """每只股票一行：两批日线文件里出现的代码和最后日期，两批合起来算。"""
+def load_daily_summary(dirs=(DAILY_DIR, EXT_DIR)) -> pd.DataFrame:
+    """每只股票一行：各批日线文件里出现的代码和最后日期，各批合起来算。"""
     rows = []
-    for path in sorted(DAILY_DIR.glob("*.parquet")) + sorted(EXT_DIR.glob("*.parquet")):
+    for path in [p for d in dirs for p in sorted(d.glob("*.parquet"))]:
         t = pq.read_table(path, columns=["code", "date"]).to_pandas()
         rows.append({"file": path.stem, "codes": set(t["code"].astype(str)),
                      "last": t["date"].max() if len(t) else pd.NaT})
@@ -119,8 +119,11 @@ def load_daily_summary() -> pd.DataFrame:
                                                      last=("last", "max"))
 
 
-def run_checks(panel: pd.DataFrame, bench: pd.DataFrame, skip_financials: bool = False):
-    """依次运行五项检查；有问题时抛出DataCheckError，信息里列出全部问题。"""
+def run_checks(panel: pd.DataFrame, bench: pd.DataFrame, skip_financials: bool = False, extra_dirs=()):
+    """依次运行五项检查；有问题时抛出DataCheckError，信息里列出全部问题。
+
+    extra_dirs：另外的原始数据目录（补充样本为data/raw/baostock_ext2014/），其中的daily/和financials/与第一批合起来检查。
+    """
     basic = pd.read_csv(RAW / "baostock" / "stock_basic.csv", dtype=str)
     out_dates = basic.set_index("code")["outDate"].replace("", pd.NA)
     index = pd.read_parquet(RAW / "baostock" / "index_000906.parquet", columns=["date"])
@@ -128,13 +131,15 @@ def run_checks(panel: pd.DataFrame, bench: pd.DataFrame, skip_financials: bool =
     total_raw = pd.read_csv(RAW / "csindex" / "H00906.csv", usecols=["指数代码", "指数中文全称"],
                             encoding="utf-8-sig", dtype=str)
 
-    problems = daily_file_problems(load_daily_summary(), out_dates, last_trading_day)
+    daily_dirs = [DAILY_DIR, EXT_DIR] + [d / "daily" for d in extra_dirs]
+    problems = daily_file_problems(load_daily_summary(daily_dirs), out_dates, last_trading_day)
     problems += constituent_count_problems(panel)
     problems += industry_problems(panel)
     if skip_financials:
         print("提醒：跳过了季度财报覆盖率检查。财报下载完成后，去掉--skip-financials重新运行。")
     else:
-        fin_codes = {name: {p.stem for p in (FIN_DIR / table).glob("*.parquet")}
+        fin_dirs = [FIN_DIR] + [d / "financials" for d in extra_dirs]
+        fin_codes = {name: {p.stem for d in fin_dirs for p in (d / table).glob("*.parquet")}
                      for table, name in [("profit", "利润表"), ("balance", "资产负债表")]}
         problems += financial_problems(panel, fin_codes, out_dates)
     problems += benchmark_problems(bench, total_raw)

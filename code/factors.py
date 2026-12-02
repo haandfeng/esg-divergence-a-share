@@ -155,18 +155,6 @@ def report_metrics(profit: pd.DataFrame, balance: pd.DataFrame) -> pd.DataFrame:
     return m[REPORT_COLUMNS].reset_index(drop=True)
 
 
-def load_reports(fin_dir) -> pd.DataFrame:
-    """读取fetch_financials_bs.py取回的季度数据并计算指标；还没取到的股票不出现在结果里。"""
-    tables = {}
-    for table in ("profit", "balance"):
-        files = sorted((fin_dir / table).glob("*.parquet"))
-        if not files:
-            return pd.DataFrame(columns=REPORT_COLUMNS).astype(
-                {"period_end": "datetime64[ns]", "avail_date": "datetime64[ns]"})
-        tables[table] = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
-    return report_metrics(tables["profit"], tables["balance"])
-
-
 def latest_available(reports: pd.DataFrame) -> pd.DataFrame:
     """把财报记录整理成"截至每个公布日，已公布的报告期最新的那一期"。
 

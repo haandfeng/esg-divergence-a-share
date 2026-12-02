@@ -34,13 +34,20 @@
 - data/processed/ratings_summary.md：各机构每年覆盖数、每月共同有效样本数、度量之间的相关、
   与淘宝分歧包的秩相关。
 运行：uv run python code/build_ratings.py（先运行build_panel.py）
+
+补充样本（--long，ADR 0014）：读monthly_panel_long.parquet，从2015年1月末起算，可得日规则和度量不变，
+输出ratings_pit_long.parquet、esg_measures_long.parquet、ratings_summary_long.md，主样本的文件不变。
+运行：uv run python code/build_ratings.py --long（先运行build_panel.py --long）
 """
+import argparse
+
 import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
 from common import PROCESSED, RAW, to_ns, write_parquet
 from factors import to_bs_code
+from long_sample import LONG_FIRST
 from run_factor_tests import to_markdown
 
 XC1 = RAW / "xc1_esg" / "ESG合集"
@@ -241,6 +248,8 @@ def month_measures(scores: pd.DataFrame, cov: pd.DataFrame, min_agencies: int) -
     n = scores.notna().sum(axis=1)
     out = pd.DataFrame({"n_agencies": n, "in_common": n >= min_agencies}, index=scores.index)
     common = scores[out["in_common"]]
+    if common.empty:  # 补充样本时点变体的早期月份可能整月不足MIN_AGENCIES家
+        return out.reindex(columns=MEASURES)
     pct = common.apply(percentile_rank)
     out["esg_level"] = pct.mean(axis=1)
     out["div_sd"] = pct.std(axis=1, ddof=1)
@@ -332,14 +341,20 @@ def taobao_lines(measures: pd.DataFrame) -> list[str]:
 # ---------- 主程序 ----------
 
 def main():
+    parser = argparse.ArgumentParser(description="整理评级并计算度量")
+    parser.add_argument("--long", action="store_true", help="补充样本：从2015年1月末起，输出文件名加_long")
+    args = parser.parse_args()
+    suffix = "_long" if args.long else ""
+    first_month = LONG_FIRST if args.long else FIRST_MONTH
+
     ratings, stats = load_ratings()
     print("读入评级：", ratings.groupby("agency").size().to_dict())
     print("剔除：", stats)
 
-    panel = pd.read_parquet(PROCESSED / "monthly_panel.parquet",
+    panel = pd.read_parquet(PROCESSED / f"monthly_panel{suffix}.parquet",
                             columns=["month_end", "code", "sample", "industry", "ln_mcap"])
     panel["month"] = panel["month_end"].dt.to_period("M")
-    panel = panel[(panel["month"] >= FIRST_MONTH) & (panel["month"] <= LAST_MONTH)]
+    panel = panel[(panel["month"] >= first_month) & (panel["month"] <= LAST_MONTH)]
     months = sorted(panel["month"].unique())
     month_end = panel.drop_duplicates("month").set_index("month")["month_end"]
     pool = panel[panel["sample"]].reset_index(drop=True)
@@ -362,18 +377,18 @@ def main():
     pit_out = pit.assign(period_end=pit["period_end"].astype(str),
                          available_month=pit["available_month"].astype(str))
     write_parquet(pit_out[["variant", "month_end", "code", "agency", "period_end", "available_month", "score"]],
-                  PROCESSED / "ratings_pit.parquet", index=False)
-    write_parquet(measures.drop(columns="month"), PROCESSED / "esg_measures.parquet", index=False)
+                  PROCESSED / f"ratings_pit{suffix}.parquet", index=False)
+    write_parquet(measures.drop(columns="month"), PROCESSED / f"esg_measures{suffix}.parquet", index=False)
 
     pit["month"] = pit["month_end"]
     measures["month"] = measures["month_end"]
     assumed = [AGENCY_NAMES[a] for a, flag in FIRST_LIVE_ASSUMED.items() if flag]
     lines = ["# 评级整理核对", "",
-             f"样本期{FIRST_MONTH}至{LAST_MONTH}，共同有效样本要求至少{MIN_AGENCIES}家机构有评级。",
+             f"样本期{first_month}至{LAST_MONTH}，共同有效样本要求至少{MIN_AGENCIES}家机构有评级。",
              f"实时发布起点按数据起始期假设的机构：{'、'.join(assumed)}。",
              f"读入时剔除：{stats}", ""]
     lines += coverage_tables(pit, measures) + correlation_lines(measures) + taobao_lines(measures)
-    (PROCESSED / "ratings_summary.md").write_text("\n".join(lines), encoding="utf-8")
+    (PROCESSED / f"ratings_summary{suffix}.md").write_text("\n".join(lines), encoding="utf-8")
     print("\n".join(lines))
 
 

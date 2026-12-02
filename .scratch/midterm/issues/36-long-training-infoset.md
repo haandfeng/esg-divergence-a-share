@@ -1,4 +1,4 @@
-Status: needs-triage
+Status: done
 
 # 36: 用更长的训练期重跑多因子信息集对照
 
@@ -6,5 +6,10 @@ Status: needs-triage
 
 **Blocked by:** 34
 
-- [ ] 做法先写定再运行
-- [ ] 主检验、安慰剂对照和组合表现与原结果并列报告
+- [x] 做法先写定再运行
+- [x] 主检验、安慰剂对照和组合表现与原结果并列报告
+
+## Comments
+
+2026-12-02：做法写在ADR 0014，计1种（累计19种）。脚本`code/run_long_infoset.py`，`run_infoset.py`的load、run_config、placebo加了首次训练次数和起始月份参数，默认值不变。结果`results/long_infoset/summary.md`：分歧信息集减评分信息集−0.0199，t值−1.45，p值0.16，安慰剂第22百分位；基准信息集样本外平均秩IC 0.028，主样本−0.014，都不显著。评分信息集选中alpha 0.1，另两个选中10000。
+

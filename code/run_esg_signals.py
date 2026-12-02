@@ -47,15 +47,17 @@ def label(col: str) -> str:
     return f"{NAMES[base]}，{VERSIONS['_neu' if col.endswith('_neu') else '']}"
 
 
-def load(suffix: str = "", start: pd.Period | None = None, measures: pd.DataFrame | None = None) -> pd.DataFrame:
+def load(suffix: str = "", start: pd.Period | None = None, measures: pd.DataFrame | None = None,
+         panel_file: str = "monthly_panel.parquet") -> pd.DataFrame:
     """共同有效样本，合并收益和传统因子，加上四个信号的行业规模中性版本。
 
     measures默认读esg_measures.parquet；数据稳健性变体（run_hz_ifind.py）传入自己算的同格式度量。
+    补充样本（run_long_signals.py）传入esg_measures_long.parquet的内容，panel_file为monthly_panel_long.parquet。
     """
     m = pd.read_parquet(PROCESSED / "esg_measures.parquet") if measures is None else measures
     m = m[["month_end", "code", f"in_common{suffix}", *[s + suffix for s in SIGNALS]]]
     m = m.rename(columns={c + suffix: c for c in ["in_common", *SIGNALS]})
-    p = pd.read_parquet(PROCESSED / "monthly_panel.parquet",
+    p = pd.read_parquet(PROCESSED / panel_file,
                         columns=["month_end", "code", "sample", "ret_next", *HORIZONS, "ret_3m", *FACTORS, "industry"])
     df = m[m["in_common"]].merge(p, on=["month_end", "code"], how="left", validate="1:1")
     bad = int((df["sample"] != True).sum())  # noqa: E712，合并不上的为缺失

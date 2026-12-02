@@ -48,13 +48,17 @@ VARIANTS = {"": "主口径", "_hz2m": "华证期末后第二个月末起用", "_
 MEASURES = {"div_sd": "主度量div_sd", "div_resid": "辅助一div_resid", "div_fm": "辅助二div_fm"}
 
 
-def load(measures: pd.DataFrame | None = None) -> pd.DataFrame:
-    """建仓日的月度面板合并ESG度量，只留研究样本。measures默认读esg_measures.parquet。"""
-    panel = pd.read_parquet(PROCESSED / "monthly_panel.parquet")
+def load(measures: pd.DataFrame | None = None, panel_file: str = "monthly_panel.parquet",
+         first: str = FIRST) -> pd.DataFrame:
+    """建仓日的月度面板合并ESG度量，只留研究样本。measures默认读esg_measures.parquet。
+
+    补充样本（run_long_infoset.py）传入长样本的度量、monthly_panel_long.parquet和first="2015-01"。
+    """
+    panel = pd.read_parquet(PROCESSED / panel_file)
     if measures is None:
         measures = pd.read_parquet(PROCESSED / "esg_measures.parquet")
     df = panel.merge(measures, on=["month_end", "code"], how="inner")
-    dates = rebalance_dates(df["month_end"].unique(), FIRST, LAST)
+    dates = rebalance_dates(df["month_end"].unique(), first, LAST)
     return df[df["month_end"].isin(dates) & df["sample"]].reset_index(drop=True)
 
 
@@ -66,33 +70,36 @@ def common_sample(df: pd.DataFrame, suffix: str = "", div: str = "div_sd") -> pd
     return out.rename(columns={f"esg_level{suffix}": "lv_raw", f"{div}{suffix}": "dv_raw"})
 
 
-def model_spec(model: str, ranked: pd.DataFrame, features: list[str]):
+def model_spec(model: str, ranked: pd.DataFrame, features: list[str], n_init: int = N_INIT):
     """返回(fit, predict, 选中的超参数, 调参表)。等权打分不调参，方向按训练期平均秩IC（持有期收益）判断。"""
     if model == "等权打分":
         return partial(fit_equal_weight, label="ret_3m"), predict_equal_weight, None, None
     fit, grid = TUNED[model]
-    best, table = tune_q(ranked, features, fit, predict, grid, n_init=N_INIT)
+    best, table = tune_q(ranked, features, fit, predict, grid, n_init=n_init)
     return partial(fit, **best), predict, best, table
 
 
-def run_infoset(ranked: pd.DataFrame, model: str, name: str) -> dict:
-    """一个模型、一个信息集：调参、扩展窗口训练和预测，返回样本外得分、每期秩IC、窗口和调参结果。"""
+def run_infoset(ranked: pd.DataFrame, model: str, name: str, n_init: int = N_INIT) -> dict:
+    """一个模型、一个信息集：调参、扩展窗口训练和预测，返回样本外得分、每期秩IC、窗口和调参结果。
+
+    n_init为首次训练的建仓次数，调参也在这些建仓日内滚动验证；补充样本为24。
+    """
     features = FACTORS + INFO_SETS[name]
-    fit, pred, best, table = model_spec(model, ranked, features)
-    scores, windows = walk_forward_q(ranked, features, fit, pred, n_init=N_INIT)
+    fit, pred, best, table = model_spec(model, ranked, features, n_init)
+    scores, windows = walk_forward_q(ranked, features, fit, pred, n_init=n_init)
     scores = scores.merge(ranked[["month_end", "code", "can_buy", "ret_3m"]], on=["month_end", "code"])
     return {"scores": scores, "ic": date_ic(scores), "windows": windows, "best": best, "tuning": table,
             "features": features}
 
 
-def run_config(sample: pd.DataFrame, models: list[str]) -> dict:
+def run_config(sample: pd.DataFrame, models: list[str], n_init: int = N_INIT) -> dict:
     """一种数据口径下若干模型、三个信息集的结果，键为(模型, 信息集)。"""
     ranked = build_features(sample, FACTORS, level="lv_raw", div="dv_raw")
     out = {}
     for model in models:
         for name in INFO_SETS:
             print(f"  {model}，{name}", flush=True)
-            out[model, name] = run_infoset(ranked, model, name)
+            out[model, name] = run_infoset(ranked, model, name, n_init)
     return out
 
 
@@ -126,7 +133,7 @@ def portfolio_rows(res: dict, model: str, bench_q: pd.Series, label: str, cost_m
     return rows, details
 
 
-def placebo(sample: pd.DataFrame, real: dict) -> pd.DataFrame:
+def placebo(sample: pd.DataFrame, real: dict, n_init: int = N_INIT) -> pd.DataFrame:
     """安慰剂：打乱分歧原值后重跑Ridge分歧信息集，与真实的Ridge评分信息集比较秩IC差。"""
     rng = np.random.default_rng(PLACEBO_SEED)
     base_ic = real["Ridge", "评分信息集"]["ic"]
@@ -134,7 +141,7 @@ def placebo(sample: pd.DataFrame, real: dict) -> pd.DataFrame:
     for i in range(N_PLACEBO):
         shuffled = shuffle_within_date(sample, "dv_raw", rng)
         ranked = build_features(shuffled, FACTORS, level="lv_raw", div="dv_raw")
-        res = run_infoset(ranked, "Ridge", "分歧信息集")
+        res = run_infoset(ranked, "Ridge", "分歧信息集", n_init)
         out = ic_difference(res["ic"], base_ic, lags=nw_lags(len(base_ic)))
         rows.append({"次序": i + 1, "IC差均值": out["IC差均值"], "NW_t值": out["NW_t值"], "alpha": res["best"]["alpha"]})
         if (i + 1) % 20 == 0:

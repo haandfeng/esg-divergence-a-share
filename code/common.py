@@ -37,6 +37,8 @@ def _on_alarm(signum, frame):
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
 PROCESSED = ROOT / "data" / "processed"
+# 往前补到2014年的BaoStock数据（fetch_ext2014.py），供补充样本使用，见docs/adr/0014-supplementary-sample-from-2015.md
+EXT2014 = RAW / "baostock_ext2014"
 
 # 行情从2016年起取，比样本期多出两年，留给动量、波动率等需要回看历史的因子；
 # 取到2026年1月末，使2025年10月末建仓的三个月持有期和2025年12月的下月收益都有数据

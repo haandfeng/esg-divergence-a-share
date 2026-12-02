@@ -33,14 +33,16 @@ def choose_directions(ic: pd.Series, dates, horizon: int, flip_if: str, start: s
     return pd.DataFrame(rows)
 
 
-def signal_flips(sample: pd.DataFrame, signals: dict, dates, horizon: int, label: str = "ret_h") -> dict:
+def signal_flips(sample: pd.DataFrame, signals: dict, dates, horizon: int, label: str = "ret_h",
+                 start: str = DIRECTION_START) -> dict:
     """每个信号各用自己与持有期收益的历史秩IC决定方向（choose_directions），换分歧度量时方向跟着度量走。
 
-    signals：{信号列: flip_if}。返回{信号列: {"flips": 以建仓日为索引的是否翻转, "table": choose_directions的表}}。
+    signals：{信号列: flip_if}。start为平均秩IC开始累计的月份，补充样本（ADR 0014）为2015-01。返回{信号列: {"flips": 以建仓日为索引的是否翻转, "table": choose_directions的表}}。
     """
     out = {}
     for sig, flip_if in signals.items():
-        d = choose_directions(date_ic(sample, score=sig, label=label), dates, horizon=horizon, flip_if=flip_if)
+        d = choose_directions(date_ic(sample, score=sig, label=label), dates, horizon=horizon, flip_if=flip_if,
+                              start=start)
         out[sig] = {"flips": pd.Series(d["翻转"].to_numpy(), index=pd.DatetimeIndex(dates)), "table": d}
     return out
 
