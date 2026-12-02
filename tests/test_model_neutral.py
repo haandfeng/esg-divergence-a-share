@@ -26,12 +26,25 @@ def test_neutralize_scores_removes_industry_and_size():
 
 def test_holding_size_pct_hand_calculated():
     d = pd.Timestamp("2021-01-29")
-    universe = pd.DataFrame({"month_end": d, "code": list("abcd"), "ln_mcap": [1.0, 4.0, 2.0, 3.0]})
-    # 股票池内ln_mcap的排名百分位(名次−0.5)/4：a=0.125，c=0.375，d=0.625，b=0.875
-    w = pd.DataFrame({"month_end": d, "code": ["a", "b"], "weight": [0.5, 0.5]})
-    assert holding_size_pct(w, universe).loc[d] == pytest.approx((0.125 + 0.875) / 2)
-    w2 = pd.DataFrame({"month_end": d, "code": ["c", "d"], "weight": [0.5, 0.5]})
-    assert holding_size_pct(w2, universe).loc[d] == pytest.approx(0.5)
+    universe = pd.DataFrame({"month_end": d, "code": list("abcde"), "ln_mcap": [1.0, 4.0, 2.0, 3.0, 9.0]})
+    # e月末涨停，在评估样本里但不在股票池里；股票池a至d内ln_mcap的排名百分位(名次−0.5)/4：
+    # a=0.125，c=0.375，d=0.625，b=0.875。若在含e的五只里排，b变为0.7，结果不同。
+    pool = pd.DataFrame({"month_end": d, "code": list("abcd"), "weight": 0.25})
+    w = pd.DataFrame({"month_end": d, "code": ["b", "c"], "weight": [0.7, 0.3]})
+    # 0.7×0.875+0.3×0.375=0.725；不加权为0.625
+    assert holding_size_pct(w, pool, universe).loc[d] == pytest.approx(0.725)
+
+
+def test_holding_outside_pool_raises():
+    d = pd.Timestamp("2021-01-29")
+    universe = pd.DataFrame({"month_end": d, "code": list("abcde"), "ln_mcap": [1.0, 4.0, 2.0, 3.0, 9.0],
+                             "industry": ["X", "X", "Y", "Y", "Y"]})
+    pool = pd.DataFrame({"month_end": d, "code": list("abcd"), "weight": 0.25})
+    port = pd.DataFrame({"month_end": d, "code": ["a", "e"], "weight": [0.5, 0.5]})
+    with pytest.raises(ValueError, match="不在股票池"):
+        style_summary(port, pool, universe)
+    with pytest.raises(ValueError, match="不在股票池"):
+        holding_size_pct(port, pool, universe)
 
 
 def test_style_summary_industry_deviation():
@@ -39,8 +52,9 @@ def test_style_summary_industry_deviation():
     universe = pd.DataFrame({"month_end": d, "code": list("abcd"), "ln_mcap": [1.0, 4.0, 2.0, 3.0],
                              "industry": ["X", "X", "Y", "Y"]})
     pool = pd.DataFrame({"month_end": d, "code": list("abcd"), "weight": 0.25})
-    port = pd.DataFrame({"month_end": d, "code": ["a", "b"], "weight": [0.5, 0.5]})
+    port = pd.DataFrame({"month_end": d, "code": ["a", "b", "c"], "weight": [0.5, 0.3, 0.2]})
     s = style_summary(port, pool, universe)
-    # 组合X行业100%、股票池50%：偏离度=(|1−0.5|+|0−0.5|)/2=0.5
-    assert s["行业偏离度"] == pytest.approx(0.5)
-    assert s["持仓市值百分位"] == pytest.approx(0.5)
+    # 组合X行业0.8、Y行业0.2，股票池各0.5：偏离度=(0.3+0.3)/2=0.3
+    assert s["行业偏离度"] == pytest.approx(0.3)
+    # 0.5×0.125+0.3×0.875+0.2×0.375=0.4
+    assert s["持仓市值百分位"] == pytest.approx(0.4)

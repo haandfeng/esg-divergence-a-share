@@ -2,7 +2,7 @@
 
 由`code/run_extra_agencies.py`生成，做法见`docs/adr/0013-nine-agency-variant.md`。这是看过结果后加做的，结论写成“补充分析显示”。
 
-- 六家重算的度量与`data/processed/esg_measures.parquet`完全相同。
+- 六家重算的度量与`data/processed/esg_measures.parquet`的最大差0.00e+00（数值列取绝对差，in_common和n_agencies取不一致的股票月份数）。
 - 三家最早2022-07起用，此前九家与六家的度量完全相同。
 - 三家第一条可用评级的期末月份：同花顺2022-09，中诚信2021-12，秩鼎2022-06。
 

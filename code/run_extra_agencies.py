@@ -95,11 +95,11 @@ def main():
     for t, f in [(ic2, "exp2_ic.csv"), (other2, "exp2_quintile_fm.csv"), (ic4, "exp4_main_test.csv"),
                  (perf, "portfolio_performance.csv"), (diffs, "portfolio_vs_pool.csv"), (cov, "coverage.csv")]:
         t.to_csv(OUT_DIR / f, index=False)
-    write_summary(ic2, other2, ic4, n4, perf, diffs, cov, split, same_before)
+    write_summary(ic2, other2, ic4, n4, perf, diffs, cov, split, same_before, gap)
     print(f"结果写到{OUT_DIR}")
 
 
-def write_summary(ic2, other2, ic4, n4, perf, diffs, cov, split, same_before):
+def write_summary(ic2, other2, ic4, n4, perf, diffs, cov, split, same_before, gap):
     ic4v = ic4[["口径", "期数", "IC差均值", "NW_t值", "NW滞后阶数", "p值_正态", "p值_t分布"]].copy()
     for c in ["p值_正态", "p值_t分布"]:
         ic4v[c] = ic4v[c].map(fmt_p)
@@ -118,7 +118,7 @@ def write_summary(ic2, other2, ic4, n4, perf, diffs, cov, split, same_before):
         "由`code/run_extra_agencies.py`生成，做法见`docs/adr/0013-nine-agency-variant.md`。这是看过结果后加做的，"
         "结论写成“补充分析显示”。",
         "",
-        f"- 六家重算的度量与`data/processed/esg_measures.parquet`完全相同。",
+        f"- 六家重算的度量与`data/processed/esg_measures.parquet`的最大差{gap:.2e}（数值列取绝对差，in_common和n_agencies取不一致的股票月份数）。",
         f"- 三家最早{split}起用，此前九家与六家的度量{'完全相同' if same_before else '不完全相同，需检查'}。",
         f"- 三家第一条可用评级的期末月份：{'，'.join(f'{EXTRA_NAMES[a]}{p}' for a, p in EXTRA_FIRST.items())}。",
         "",

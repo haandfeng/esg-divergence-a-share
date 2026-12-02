@@ -16,4 +16,4 @@ Status: done
 
 2026-12-02：ADR 0018运行前与ADR 0019一起交haiku子代理审查，采纳：任务文件的NW滞后阶数改为按公式的3阶、组合写明两种加权方式；判断句写成“补充分析显示”；写明主检验的p值按t分布；写明计数；术语表加“评级差”。已运行，`code/run_domestic_foreign_gap.py`，结果在`results/domestic_foreign_gap/summary.md`：主检验t值−1.88，p值0.071，不显著。
 
-提交前审查（haiku子代理）一条，留给作者决定：`run_domestic_foreign_gap.py`的`write_summary`把“双侧5%”和“最高的20%”写成字面量，没有取自TOP_FRAC和显著性阈值变量，违反CODING_STANDARDS第4条，不影响数字。
+提交前审查（haiku子代理）一条，作者2026-12-02决定改，已处理：改为从TOP_FRAC和ALPHA生成，重跑后summary不变。原意见：`run_domestic_foreign_gap.py`的`write_summary`把“双侧5%”和“最高的20%”写成字面量，没有取自TOP_FRAC和显著性阈值变量，违反CODING_STANDARDS第4条，不影响数字。

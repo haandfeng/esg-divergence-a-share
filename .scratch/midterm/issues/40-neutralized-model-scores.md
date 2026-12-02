@@ -15,4 +15,4 @@ Status: done
 
 2026-12-02：已运行，`code/run_neutral_scores.py`，结果在`results/neutral_scores/summary.md`，结论记在实验记录对应一节：三个中性化组合相对等权股票池都不显著，落后缩小。
 
-提交前审查（haiku子代理）两条，都留给作者决定：一是`tests/test_model_neutral.py`的`test_holding_size_pct_hand_calculated`持仓和权重对称，两个预期值都是0.5，返回常数0.5也能通过，违反CODING_STANDARDS第1、2条；二是`holding_size_pct`和`style_summary`检查持仓是否在季度评估样本里，这个样本含月末涨停的股票，比等权股票池大，与ADR 0017“不在等权股票池内时报错”不完全一致，持仓市值百分位也是在这个样本内排的。实验四的选股已剔除涨停，对结果的影响应当很小，没有核实。
+提交前审查（haiku子代理）两条，作者2026-12-02决定都改，已处理：测试改为不对称的持仓和权重（预期0.725）；`holding_size_pct`和`style_summary`改为对照等权股票池检查持仓、在股票池内排市值百分位，加了持仓不在股票池时报错的测试。重跑后只有`style.csv`的持仓市值百分位在小数点后第四位起变化，summary的三位小数不变。原意见：一是`tests/test_model_neutral.py`的`test_holding_size_pct_hand_calculated`持仓和权重对称，两个预期值都是0.5，返回常数0.5也能通过，违反CODING_STANDARDS第1、2条；二是`holding_size_pct`和`style_summary`检查持仓是否在季度评估样本里，这个样本含月末涨停的股票，比等权股票池大，与ADR 0017“不在等权股票池内时报错”不完全一致，持仓市值百分位也是在这个样本内排的。实验四的选股已剔除涨停，对结果的影响应当很小，没有核实。

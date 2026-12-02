@@ -45,10 +45,17 @@ def test_pillar_measures_hand_calculated():
 
 
 def test_stock_outside_common_sample_excluded():
-    rows = [(a, c, v, v, v, v) for a in ["hz", "wind", "bbg"] for c, v in [("a", 1), ("b", 2), ("c", 3)]]
+    # c不在共同有效样本里，不进分项样本，也不进百分位的分母
+    rows = [("hz", "a", 1, 1, 1, 1), ("hz", "b", 2, 2, 2, 2), ("hz", "c", 0, 0, 0, 0),
+            ("wind", "a", 2, 1, 1, 1), ("wind", "b", 1, 2, 2, 2), ("wind", "c", 3, 3, 3, 3),
+            ("bbg", "a", 1, 1, 1, 1), ("bbg", "b", 2, 2, 2, 2), ("bbg", "c", 9, 9, 9, 9)]
     common = pd.DataFrame({"month": P("2022-01"), "code": ["a", "b"]})
     out = pillar_measures(pit_frame(rows), common).set_index("code")
     assert list(out.index) == ["a", "b"]
     assert out["in_pillar"].all()
-    # 只有a、b两只，百分位为1/4、3/4，三家相同，分歧为0
-    assert out["div_E"].abs().max() == pytest.approx(0.0)
+    # 只有a、b两只，百分位为1/4、3/4。E：a在三家为1/4、3/4、1/4，均值5/12，
+    # 样本标准差=√((1/36+4/36+1/36)/2)=√(1/12)；b对称，同值。
+    # 若c进了分母（三只，1/6、1/2、5/6），a的E为1/2、1/2、1/6，标准差变为√(1/27)，测试失败。
+    assert out.loc["a", "div_E"] == pytest.approx(np.sqrt(1 / 12))
+    assert out.loc["b", "div_E"] == pytest.approx(np.sqrt(1 / 12))
+    assert out[["div_S", "div_G", "div_C"]].abs().max().max() == pytest.approx(0.0)

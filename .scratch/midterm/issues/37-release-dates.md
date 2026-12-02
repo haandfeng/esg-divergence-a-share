@@ -32,4 +32,4 @@ Status: done
 
 2026-12-02：已运行，`code/run_start_sensitivity.py`，结果在`results/start_sensitivity/summary.md`，结论记在实验记录对应一节。主检验在各口径下都不显著；评级分歧单因子校正后的显著性和按市值加权分歧最低组的超额对口径敏感。
 
-提交前审查（haiku子代理）：一处留给作者决定。`results/start_sensitivity/summary.md`“核对”一节说主口径度量与`esg_measures.parquet`“完全相同”，这句是写死的，代码只在最大差超过1e-9时报错，没有把差写进输出，违反CODING_STANDARDS第4条；`run_hz_ifind.py`和`run_extra_agencies.py`的同一句也是这样。
+提交前审查（haiku子代理）：一处，作者2026-12-02决定改，已处理：三个脚本的summary改为写出`main_check`的实际最大差，重跑后只有这一句变了。原意见：`results/start_sensitivity/summary.md`“核对”一节说主口径度量与`esg_measures.parquet`“完全相同”，这句是写死的，代码只在最大差超过1e-9时报错，没有把差写进输出，违反CODING_STANDARDS第4条；`run_hz_ifind.py`和`run_extra_agencies.py`的同一句也是这样。

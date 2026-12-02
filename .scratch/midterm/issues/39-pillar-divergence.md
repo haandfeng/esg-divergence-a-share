@@ -15,4 +15,4 @@ Status: done
 
 2026-12-02：已运行，`code/run_pillar_divergence.py`，结果在`results/pillar_divergence/summary.md`，结论记在实验记录对应一节：三个分项分歧经校正都不显著。
 
-提交前审查（haiku子代理）两条。一条留给作者决定：`tests/test_pillar.py`的`test_stock_outside_common_sample_excluded`三家得分相同、分歧恒为0，百分位分母算错也能通过，违反CODING_STANDARDS第2条，建议让三家得分不同并手算。另一条不采纳：再次指出先删缺值会退回更早一期；核对过三家在E、S、G和综合四个得分上的机构期次完全相同（各95个），`latest_available`对四个得分选的是同一期，缺值的股票当月就没有这家。
+提交前审查（haiku子代理）两条。一条作者2026-12-02决定改，已处理：测试改为三家得分不同、手算分歧值√(1/12)，分母算错时会得到√(1/27)。原意见：`tests/test_pillar.py`的`test_stock_outside_common_sample_excluded`三家得分相同、分歧恒为0，百分位分母算错也能通过，违反CODING_STANDARDS第2条，建议让三家得分不同并手算。另一条不采纳：再次指出先删缺值会退回更早一期；核对过三家在E、S、G和综合四个得分上的机构期次完全相同（各95个），`latest_available`对四个得分选的是同一期，缺值的股票当月就没有这家。

@@ -20,10 +20,12 @@ from esg_signals import quarterly_nw_lags, rebalance_months
 from factor_tests import monthly_ic, nw_mean_t
 from run_factor_tests import to_markdown
 from signal_checks import WEIGHTINGS, ic_checks, portfolio_checks, prepare
+from single_signal import TOP_FRAC
 
 OUT_DIR = ROOT / "results" / "domestic_foreign_gap"
 START, EVAL_FROM = "2019-01", "2021-01"
 PORT = "评级差最高组"
+ALPHA = 0.05   # 主检验双侧显著水平（ADR 0018）
 
 
 def build() -> tuple[pd.DataFrame, float]:
@@ -107,7 +109,7 @@ def write_summary(df, check, main_row, ic, quint, corr, q_sizes, perf, diffs, di
     for c in pct:
         pv[c] = pv[c] * 100
     pv = pv.rename(columns={c: f"{c}(%)" for c in pct})
-    if r["p值_t分布"] <= 0.05:
+    if r["p值_t分布"] <= ALPHA:
         verdict = f"补充分析显示，评级差与之后三个月收益显著{'正' if r['秩IC均值'] > 0 else '负'}相关"
     else:
         verdict = "补充分析没有发现评级差与之后收益显著相关"
@@ -122,7 +124,7 @@ def write_summary(df, check, main_row, ic, quint, corr, q_sizes, perf, diffs, di
         "",
         "## 主检验",
         "",
-        "建仓日评级差中性值与之后三个月收益的截面秩IC，NW滞后阶数按ADR 0007的公式，双侧5%，按自由度为期数减1的t分布的p值判断。",
+        f"建仓日评级差中性值与之后三个月收益的截面秩IC，NW滞后阶数按ADR 0007的公式，双侧{ALPHA:.0%}，按自由度为期数减1的t分布的p值判断。",
         "",
         to_markdown(main_row, 4),
         "",
@@ -144,7 +146,7 @@ def write_summary(df, check, main_row, ic, quint, corr, q_sizes, perf, diffs, di
         "",
         "## 季度单信号组合",
         "",
-        "默认买评级差中性值最高的20%，平均秩IC为负时翻转；扣费后每期收益减同样加权的股票池，两种加权方式为一族做Romano–Wolf校正。",
+        f"默认买评级差中性值最高的{TOP_FRAC:.0%}，平均秩IC为负时翻转；扣费后每期收益减同样加权的股票池，两种加权方式为一族做Romano–Wolf校正。",
         "",
         to_markdown(dv, 4),
         "",

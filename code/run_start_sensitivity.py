@@ -98,11 +98,11 @@ def main():
                  (perf, "portfolio_performance.csv"), (diffs, "portfolio_vs_pool.csv"), (repro, "reproduction.csv"),
                  (sizes, "sample_sizes.csv"), (days, "hz_day_lags.csv")]:
         t.to_csv(OUT_DIR / f, index=False)
-    write_summary(ic2, other2, ic4, n4, perf, diffs, repro, sizes, days)
+    write_summary(ic2, other2, ic4, n4, perf, diffs, repro, sizes, days, gap)
     print(f"结果写到{OUT_DIR}")
 
 
-def write_summary(ic2, other2, ic4, n4, perf, diffs, repro, sizes, days):
+def write_summary(ic2, other2, ic4, n4, perf, diffs, repro, sizes, days, gap):
     ic4v = ic4[["口径", "期数", "IC差均值", "NW_t值", "NW滞后阶数", "p值_正态", "p值_t分布"]].copy()
     for c in ["p值_正态", "p值_t分布"]:
         ic4v[c] = ic4v[c].map(fmt_p)
@@ -124,7 +124,7 @@ def write_summary(ic2, other2, ic4, n4, perf, diffs, repro, sizes, days):
         "",
         "## 核对",
         "",
-        f"主口径用同一段代码重算，度量与`data/processed/esg_measures.parquet`完全相同；实验四主检验和第二轮季度组合与"
+        f"主口径用同一段代码重算，度量与`data/processed/esg_measures.parquet`的最大差{gap:.2e}（数值列取绝对差，in_common和n_agencies取不一致的股票月份数）；实验四主检验和第二轮季度组合与"
         f"已提交结果比较，最大绝对差{repro['差的绝对值'].max():.2e}。",
         "",
         to_markdown(repro, 6),
