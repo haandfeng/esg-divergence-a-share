@@ -153,20 +153,26 @@ def load_ratings() -> tuple[pd.DataFrame, dict]:
 
 # ---------- 可得日和最新可得评级 ----------
 
-def available_month(agency: str, period_end: pd.Period, variant: str = "main") -> pd.Period:
+def variant_rules(variant: str | dict) -> dict:
+    """variant为VARIANTS里的名字，或同样格式的{"lag": {...}, "first_live": {...}}（ADR 0015等加做用）。"""
+    return VARIANTS[variant] if isinstance(variant, str) else variant
+
+
+def available_month(agency: str, period_end: pd.Period, variant: str | dict = "main") -> pd.Period:
     """一期评级起用的月份。"""
-    lag = VARIANTS[variant]["lag"].get(agency, LAG_MONTHS[agency])
+    lag = variant_rules(variant)["lag"].get(agency, LAG_MONTHS[agency])
     return period_end + lag
 
 
-def first_live(agency: str, variant: str) -> pd.Period:
-    return VARIANTS[variant]["first_live"].get(agency, FIRST_LIVE[agency])
+def first_live(agency: str, variant: str | dict) -> pd.Period:
+    return variant_rules(variant)["first_live"].get(agency, FIRST_LIVE[agency])
 
 
-def latest_available(ratings: pd.DataFrame, months, variant: str = "main") -> pd.DataFrame:
+def latest_available(ratings: pd.DataFrame, months, variant: str | dict = "main") -> pd.DataFrame:
     """每个月末、每家机构当时最新可得的一期评级。
 
     ratings：agency、code、period_end、score。months：月份（Period）列表。
+    variant：VARIANTS里的名字，或对LAG_MONTHS、FIRST_LIVE改动的字典，见variant_rules。
     返回month、agency、code、period_end、available_month、score。
     """
     out = []
