@@ -14,7 +14,15 @@
 
 ## 数据
 
-行情、指数成分、行业和财务数据来自BaoStock，可以用`code/fetch_*.py`重新取得。ESG评级来自作者购买的评级合集和同花顺iFinD，不能公开，所以`data/raw/`和`data/processed/`都不在仓库里，实验脚本无法直接重跑。数据来源和口径见`data/数据来源记录.md`和`docs/data-notes.md`。
+原始数据不在git仓库里，打包成[Release页面](https://github.com/haandfeng/esg-divergence-a-share/releases/tag/data-2026-12-05)的附件`esg-divergence-raw-data-2026-12-05.zip`（486MB）。在项目根目录解压，得到的就是`data/raw/`。行情、指数成分、行业和财务数据来自BaoStock，也可以用`code/fetch_*.py`重新取得；ESG评级来自作者购买的第三方评级合集、同花顺iFinD和Mendeley Data上CC BY 4.0的论文复制数据包。购买的数据包里附带的几篇他人论文没有放进压缩包。数据来源和口径见`data/数据来源记录.md`和`docs/data-notes.md`。
+
+`data/processed/`由脚本生成，不在仓库和压缩包里。解压后依次运行三个加工脚本，再运行`docs/experiment-log.md`开头对照表里的实验脚本：
+
+```bash
+uv run python code/build_daily.py
+uv run python code/build_panel.py
+uv run python code/build_ratings.py
+```
 
 ## 运行环境
 
