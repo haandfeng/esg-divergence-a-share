@@ -160,8 +160,12 @@ def all_scores(df: pd.DataFrame, ic: pd.DataFrame, cube: dict, version: str) -> 
 
 # ---------- 随机森林 ----------
 
-def rf_signals(df: pd.DataFrame, sels: dict, version: str) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """每个月末随机森林预测“下月高于平均”的股票。返回(month_end, code, rf)和每个训练窗口的参数表。"""
+def rf_signals(df: pd.DataFrame, sels: dict, version: str,
+               train_months: int | None = RF_TRAIN) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """每个月末随机森林预测“下月高于平均”的股票。返回(month_end, code, rf)和每个训练窗口的参数表。
+
+    train_months为训练用的此前月数，None表示此前全部月份（ADR 0022）。
+    """
     months = sorted(sels)
     all_months = sorted(df["month_end"].unique())
     starts = months[::RF_STEP]
@@ -169,7 +173,8 @@ def rf_signals(df: pd.DataFrame, sels: dict, version: str) -> tuple[pd.DataFrame
     windows = []
     for t in starts:
         feats = sels[t]["multi"]
-        prior = [m for m in all_months if m < t][-RF_TRAIN:]
+        prior = [m for m in all_months if m < t]
+        prior = prior[-train_months:] if train_months else prior
         train = lab[lab["month_end"].isin(prior) & lab["ret_next"].notna()]
         X = train[feats].mul(sels[t]["signs"][feats], axis=1).fillna(0.0).to_numpy()
         grid = [{**p, "max_features": min(p["max_features"], len(feats) - 1)} for p in RF_GRID]
