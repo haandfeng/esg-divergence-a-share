@@ -1,0 +1,14 @@
+{
+  "status": "pass",
+  "related_tests_passed": 27,
+  "baseline_reproduction_checks": 21,
+  "performance_rows": 60,
+  "period_IC_rows": 300,
+  "period_portfolio_rows": 1200,
+  "forecast_models_and_information_sets": 15,
+  "return_comparisons": 16,
+  "IC_comparisons": 8,
+  "no_future_training_dates": true,
+  "inputs_and_frozen_design_match_hashes": true,
+  "manuscript_modified": false
+}
