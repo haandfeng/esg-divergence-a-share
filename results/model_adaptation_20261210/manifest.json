@@ -1,0 +1,101 @@
+{
+  "date": "2026-12-10",
+  "status": "complete",
+  "additional_approaches": 4,
+  "cumulative_approaches": 36,
+  "window_quarters": 8,
+  "half_life_quarters": 8,
+  "hashes": {
+    "data/processed/identity_correction/monthly_panel.parquet": "d0ecfd6c5cc43c3f6652048630985b1ba37c035fc4bda067a19579e0ea7f501f",
+    "data/processed/identity_correction/esg_measures.parquet": "8f511372ac7ae1c9dcdfac8f2bc3d16e08740d3cd3b8e2f042ba47e9a58f5b3e",
+    "data/processed/benchmark_monthly.parquet": "0415a7b1ed584e22479bc49c4e227ce3ca9e5d6046cd48dd6a6372c65cf2bae3",
+    "docs/adr/0024-model-adaptation-exploration.md": "64f6268abceb7d7c903daff98c3b3d62bf6d69da06ad22f3538a379712b0024a",
+    "code/model_adaptation.py": "7ec5edda7d7e312f721fd833c55cb519f115be5b9b7ecc647f7fbce44901cda0",
+    "code/run_model_adaptation.py": "db39e86591aa61b6c1fc996b037efccf6131be94b88fe5f8bf7127867cb9ed45",
+    "code/models.py": "ad2d59a63b6daef3ccce8b09a234a9275010682cc2cfdc3303bbfea6ec71aeca",
+    "code/infoset.py": "f6c490c7e6cb2a363550645319e0f774b4f45d5f69e8b8bb872322f581df83a6",
+    "code/backtest.py": "34b78129f9e5aa966aff023c79393176358e3c751262de81da3e8f1f546f8c7f",
+    "code/single_signal.py": "c0025f52dc0f140bdbc33b85774a952c376475637bc0b7fcf75d0f85e2e1fc1f",
+    "code/industry_infosets.py": "d321b27d928f0fcac14799b6874881c470806c931e1a98bce3eb44ec1813c678",
+    "code/run_infoset.py": "ba7c147f4aac89ffde1bec6031954c87f5aeac26740c33802ad3aa4737eb6e0d",
+    "code/run_single_signal.py": "194fb330bee5cdbc17513b8855b3289c81bca97cb656d341f7d52627581c514b",
+    "code/build_thesis_draft_results.py": "e9eb36d5e241f86ddfe07959c9578c889e4ebba6aea190f5770e72d1641ef091",
+    "code/esg_signals.py": "62fdcbc382df9941818dfa88df782702ee6449a77aeeb99f037a0bc0bc2888fd",
+    "code/factor_tests.py": "64bf95bb11b61b09383f285f8b1614fbfdd048863c2b69b3d8cbb2ee02e20c12"
+  },
+  "methods": {
+    "original": "原扩展窗口Ridge",
+    "rolling8": "最近8季度Ridge",
+    "decay8": "半衰期8季度Ridge",
+    "ic8": "最近8季度IC加权",
+    "xgb": "原XGBoost"
+  },
+  "completed": [
+    [
+      "original",
+      "基准信息集"
+    ],
+    [
+      "original",
+      "评分信息集"
+    ],
+    [
+      "original",
+      "分歧信息集"
+    ],
+    [
+      "rolling8",
+      "基准信息集"
+    ],
+    [
+      "rolling8",
+      "评分信息集"
+    ],
+    [
+      "rolling8",
+      "分歧信息集"
+    ],
+    [
+      "decay8",
+      "基准信息集"
+    ],
+    [
+      "decay8",
+      "评分信息集"
+    ],
+    [
+      "decay8",
+      "分歧信息集"
+    ],
+    [
+      "ic8",
+      "基准信息集"
+    ],
+    [
+      "ic8",
+      "评分信息集"
+    ],
+    [
+      "ic8",
+      "分歧信息集"
+    ],
+    [
+      "xgb",
+      "基准信息集"
+    ],
+    [
+      "xgb",
+      "评分信息集"
+    ],
+    [
+      "xgb",
+      "分歧信息集"
+    ]
+  ],
+  "note": "已知历史数据上的追加探索；不是独立新样本验证",
+  "performance_rows": 60,
+  "ic_rows": 15,
+  "oos_dates": 20,
+  "reproduction_checks": 21,
+  "quarterly_sample_rows": 19103
+}

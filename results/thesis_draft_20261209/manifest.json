@@ -1,0 +1,13 @@
+{
+  "input": "/Users/yuan/Desktop/论文/esg-divergence-a-share/data/processed/identity_correction",
+  "data_version": "2026-12-09证券身份纠错版",
+  "common_stock_months": 57374,
+  "common_companies": 1141,
+  "factor_complete_stock_months": 57170,
+  "main_period": "2019-01至2025-12",
+  "oos_period": "2021-01至2025-12",
+  "quarterly_dates": 20,
+  "monthly_dates": 60,
+  "placebo_reps": 200,
+  "status": "complete"
+}

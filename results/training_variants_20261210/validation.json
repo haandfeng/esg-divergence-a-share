@@ -1,0 +1,14 @@
+{
+  "status": "pass",
+  "related_tests_passed": 25,
+  "reproduction_checks": 15,
+  "performance_rows": 48,
+  "period_IC_rows": 240,
+  "portfolio_rows": 960,
+  "inner_validation_rows": 2880,
+  "outer_training_rows": 120,
+  "all_labels_matured": true,
+  "first_prediction_matches_frozen_rolling_model": true,
+  "source_and_frozen_code_hashes_match": true,
+  "manuscript_modified": false
+}

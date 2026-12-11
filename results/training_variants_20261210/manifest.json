@@ -1,0 +1,96 @@
+{
+  "date": "2026-12-10",
+  "status": "complete",
+  "additional_approaches": 3,
+  "cumulative_approaches": 39,
+  "methods": {
+    "reference": "最近8季度Ridge",
+    "adaptive": "逐期调参滚动Ridge",
+    "dense": "月度训练季度目标Ridge",
+    "ensemble": "固定50:50排名集成"
+  },
+  "completed": [
+    [
+      "reference",
+      "基准信息集"
+    ],
+    [
+      "reference",
+      "评分信息集"
+    ],
+    [
+      "reference",
+      "分歧信息集"
+    ],
+    [
+      "adaptive",
+      "基准信息集"
+    ],
+    [
+      "adaptive",
+      "评分信息集"
+    ],
+    [
+      "adaptive",
+      "分歧信息集"
+    ],
+    [
+      "dense",
+      "基准信息集"
+    ],
+    [
+      "dense",
+      "评分信息集"
+    ],
+    [
+      "dense",
+      "分歧信息集"
+    ],
+    [
+      "ensemble",
+      "基准信息集"
+    ],
+    [
+      "ensemble",
+      "评分信息集"
+    ],
+    [
+      "ensemble",
+      "分歧信息集"
+    ]
+  ],
+  "hashes": {
+    "data/processed/identity_correction/monthly_panel.parquet": "d0ecfd6c5cc43c3f6652048630985b1ba37c035fc4bda067a19579e0ea7f501f",
+    "data/processed/identity_correction/esg_measures.parquet": "8f511372ac7ae1c9dcdfac8f2bc3d16e08740d3cd3b8e2f042ba47e9a58f5b3e",
+    "data/processed/benchmark_monthly.parquet": "0415a7b1ed584e22479bc49c4e227ce3ca9e5d6046cd48dd6a6372c65cf2bae3",
+    "results/model_adaptation_20261210/performance.csv": "e273681a9b4dd6a8212152b8c46ef8c0d59cf5ba44831072f3001c30d80dbb7d",
+    "results/model_adaptation_20261210/ic_summary.csv": "c2ab1b4ffdd05dd3f55731b09c3c60a60b061feb982bda99631fcb5cd253dfc0",
+    "docs/adr/0025-temporal-validation-and-ensemble.md": "068e80a37c9ea7d97d45f005916d5ecbfabcf5ac7f5f6d0fd28edf8195adeee6",
+    "code/training_variants.py": "ba9b680c704d8a62c393f9307ec4ad7bcf4a8a08c64fa5278441196ae21707de",
+    "code/run_training_variants.py": "17bb794e13594af6886bef24b4ddce6dc29c09c1f84cee60dd91645ab1c3ef9a",
+    "code/models.py": "ad2d59a63b6daef3ccce8b09a234a9275010682cc2cfdc3303bbfea6ec71aeca",
+    "code/infoset.py": "f6c490c7e6cb2a363550645319e0f774b4f45d5f69e8b8bb872322f581df83a6",
+    "code/run_model_adaptation.py": "db39e86591aa61b6c1fc996b037efccf6131be94b88fe5f8bf7127867cb9ed45",
+    "code/model_adaptation.py": "7ec5edda7d7e312f721fd833c55cb519f115be5b9b7ecc647f7fbce44901cda0",
+    "code/backtest.py": "34b78129f9e5aa966aff023c79393176358e3c751262de81da3e8f1f546f8c7f",
+    "code/single_signal.py": "c0025f52dc0f140bdbc33b85774a952c376475637bc0b7fcf75d0f85e2e1fc1f",
+    "code/industry_infosets.py": "d321b27d928f0fcac14799b6874881c470806c931e1a98bce3eb44ec1813c678",
+    "code/run_infoset.py": "ba7c147f4aac89ffde1bec6031954c87f5aeac26740c33802ad3aa4737eb6e0d",
+    "code/run_single_signal.py": "194fb330bee5cdbc17513b8855b3289c81bca97cb656d341f7d52627581c514b",
+    "code/build_thesis_draft_results.py": "e9eb36d5e241f86ddfe07959c9578c889e4ebba6aea190f5770e72d1641ef091",
+    "code/factor_tests.py": "64bf95bb11b61b09383f285f8b1614fbfdd048863c2b69b3d8cbb2ee02e20c12",
+    "code/esg_signals.py": "62fdcbc382df9941818dfa88df782702ee6449a77aeeb99f037a0bc0bc2888fd",
+    "results/model_adaptation_20261210/scores/rolling8_基准信息集.parquet": "37c2314bdeaf7cda2b672340c9cb7c99b033934259bedffe39448d861d50c7df",
+    "results/model_adaptation_20261210/scores/xgb_基准信息集.parquet": "6089d380a52e600b57a439b7d9136816a80f3ee1ba06ae1b1428dfc7c7075b1f",
+    "results/model_adaptation_20261210/scores/rolling8_评分信息集.parquet": "193c3b25930f4cbf6f753382933bd6d76aab40a41455b202b0645de3e7188fd0",
+    "results/model_adaptation_20261210/scores/xgb_评分信息集.parquet": "5e5ec578b2f46a05cc3e174acc191e976a26788e935bf78e3f688735921637d6",
+    "results/model_adaptation_20261210/scores/rolling8_分歧信息集.parquet": "9c7fede399359c8a51f95a4472ac13501bcb83f3fc81426fb9c4b5cf168b3249",
+    "results/model_adaptation_20261210/scores/xgb_分歧信息集.parquet": "a756b179804871ec2f8a6b3ccf051326f1c16b11600015917a33d6fc6e60c7de"
+  },
+  "note": "已看过历史结果后的追加探索，不是独立验证",
+  "performance_rows": 48,
+  "quarterly_evaluation_dates": 20,
+  "ic_rows": 240,
+  "returns_rows": 960,
+  "reproduction_checks": 15
+}

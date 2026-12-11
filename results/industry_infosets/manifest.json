@@ -1,0 +1,81 @@
+{
+  "data_release": "data-2026-12-05",
+  "raw_zip_sha256": "34874dea113cb04049121a56371a0e4e1349976551c4e13a5c6732ce58ede459",
+  "configs": {
+    "main": "主口径",
+    "xc1grade": "华证XC1等级",
+    "ifind": "华证iFinD等级",
+    "hz6m": "华证推迟一期",
+    "annual_lag": "年度评级推迟一个季度"
+  },
+  "methods": {
+    "original": "全股票池等权",
+    "industry": "行业内市值加权"
+  },
+  "costs": {
+    "1.0": "原成本",
+    "2.0": "成本加倍"
+  },
+  "RW_reps": 10000,
+  "RW_seed": 0,
+  "processed_sha256": {
+    "monthly_panel.parquet": "b853e68b9d5da97fc5c5babba9f801b6e05a8b386d713329ded63f76a63f2caf",
+    "benchmark_monthly.parquet": "0415a7b1ed584e22479bc49c4e227ce3ca9e5d6046cd48dd6a6372c65cf2bae3",
+    "esg_measures.parquet": "ac5e5be9a1ec2dc7c439fca6c3e7e5671e97f09d1dd78d6c6b82a7714c6e098b"
+  },
+  "status": "completed",
+  "selection_audit": "本轮五个口径与两种构建方式共十条分歧减评分收益差，运行后补做的统一RW核对",
+  "model": "Ridge",
+  "feature_sets": {
+    "基准信息集": [
+      "ep",
+      "bp",
+      "roe",
+      "rev_growth",
+      "np_growth",
+      "debt_ratio",
+      "ln_mcap",
+      "mom_12_1",
+      "rev_1m",
+      "vol_20d",
+      "turn_20d"
+    ],
+    "评分信息集": [
+      "ep",
+      "bp",
+      "roe",
+      "rev_growth",
+      "np_growth",
+      "debt_ratio",
+      "ln_mcap",
+      "mom_12_1",
+      "rev_1m",
+      "vol_20d",
+      "turn_20d",
+      "esg_level"
+    ],
+    "分歧信息集": [
+      "ep",
+      "bp",
+      "roe",
+      "rev_growth",
+      "np_growth",
+      "debt_ratio",
+      "ln_mcap",
+      "mom_12_1",
+      "rev_1m",
+      "vol_20d",
+      "turn_20d",
+      "esg_level",
+      "esg_div",
+      "esg_level_x_div"
+    ]
+  },
+  "independent_new_period_validation": false,
+  "completed_on": "2026-12-06 Asia/Shanghai",
+  "implementation_sha256": {
+    "code/run_industry_infosets.py": "455851908cad29cd1cf4e2d2cbff26638745757c6fda1e7013502261dd91ffe9",
+    "code/industry_infosets.py": "d321b27d928f0fcac14799b6874881c470806c931e1a98bce3eb44ec1813c678",
+    "uv.lock": "d4a5f4eb89b31633d45e3156024ee2711914521d98e9b6f8ebd0a952b9544ddf"
+  }
+}
