@@ -1,0 +1,78 @@
+{
+  "cleaning": {
+    "缺得分或等级无效": {
+      "bbg": 0,
+      "ftse": 0,
+      "hz": 0,
+      "ml": 0,
+      "sd": 51,
+      "wind": 169
+    },
+    "非沪深A股代码": {
+      "bbg": 631,
+      "ftse": 0,
+      "hz": 3426,
+      "ml": 0,
+      "sd": 896,
+      "wind": 955
+    },
+    "同期重复且取值不同": 30
+  },
+  "sources": {
+    "复权算法": "https://www.baostock.com/helpdocs/pdf/BaoStock%E5%A4%8D%E6%9D%83%E5%9B%A0%E5%AD%90%E7%AE%80%E4%BB%8B.pdf",
+    "华证FAQ": "https://www.chindices.com/esg-faq.html",
+    "凯赛午后停牌公告": "https://epaper.stcn.com/con/202306/26/content_2498558.html"
+  },
+  "cleaned_scores": {
+    "bbg": {
+      "size": 19564,
+      "min": 1.3781,
+      "max": 79.8712
+    },
+    "ftse": {
+      "size": 6135,
+      "min": 0.3,
+      "max": 4.6
+    },
+    "hz": {
+      "size": 222328,
+      "min": 33.91,
+      "max": 100.0
+    },
+    "ml": {
+      "size": 8159,
+      "min": 3.0,
+      "max": 19.0
+    },
+    "sd": {
+      "size": 24792,
+      "min": 3.0,
+      "max": 9.0
+    },
+    "wind": {
+      "size": 35285,
+      "min": 1.9,
+      "max": 9.64
+    }
+  },
+  "sample": {
+    "panel_rows": 78399,
+    "research_rows_2019_2025": 59482,
+    "common_rows": 57364,
+    "factor_complete_rows": 57160,
+    "factor_missing_rows": 204
+  },
+  "daily": {
+    "rows": 2991842,
+    "stocks": 1378,
+    "missing_return": 3558,
+    "formula_anomalies": 3,
+    "suspension_with_return": 1
+  },
+  "unverified_first_live": [
+    "hz",
+    "sd",
+    "ml",
+    "bbg"
+  ]
+}

@@ -54,7 +54,7 @@ def stock_monthly(daily: pd.DataFrame, month_ends: pd.DatetimeIndex) -> pd.DataF
     d = daily.sort_values("date").set_index("date")
     first_day, last_day = d.index[0], d.index[-1]
 
-    # 累计净值：停牌日收益为0；还没上市的月末取值为缺失
+    # 累计净值：缺失日收益按0处理；半日停牌的有效涨跌幅保留。还没上市的月末取值为缺失。
     wealth = (1 + d["ret"].fillna(0)).cumprod().reindex(month_ends, method="ffill")
     wealth[month_ends < first_day] = np.nan
 
